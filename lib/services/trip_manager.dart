@@ -89,6 +89,55 @@ class TripManager extends ChangeNotifier {
   bool get simulating => _simulating;
 
   // ============================================================
+  // SINKRON DENGAN LAYAR ABOT (firmware 3.53.x)
+  //   {"t":"hud","i":n,"m":meter}   ABOT menampilkan langkah ke-n
+  //   {"t":"passed","i":n}          ABOT menganggap langkah ke-n dilewati
+  //   {"t":"step","i":n,"prog":m}   langkah aktif & progres rute ABOT
+  //   {"t":"status",...,"prog":m}   progres rute ABOT tiap 5 detik
+  // Indeks n merujuk ke daftar langkah yang DIKIRIM (bisa hanya langkah
+  // penting bila payload > 8 KB), bukan trip.steps lengkap.
+  // ============================================================
+  static const Duration abotProgressMaxAge = Duration(seconds: 15);
+
+  List<double> _deviceStepRouteDist = const <double>[];
+  int? _abotHudIndex;
+  DateTime? _abotHudAt;
+  double? _abotProgress;
+  DateTime? _abotProgressAt;
+  final Set<double> _abotPassedRouteDist = <double>{};
+
+  /// routeDistance langkah yang sedang tampil di OLED ABOT (null = tidak ada).
+  double? get abotHudRouteDistance {
+    final i = _abotHudIndex;
+    if (i == null || i < 0 || i >= _deviceStepRouteDist.length) return null;
+    return _deviceStepRouteDist[i];
+  }
+
+  DateTime? get abotHudAt => _abotHudAt;
+
+  /// Progres rute menurut ABOT (meter). Null bila belum ada / sudah basi.
+  double? get abotProgress {
+    final at = _abotProgressAt;
+    if (at == null || DateTime.now().difference(at) > abotProgressMaxAge) {
+      return null;
+    }
+    return _abotProgress;
+  }
+
+  /// routeDistance langkah yang sudah dilaporkan "passed" oleh ABOT.
+  Set<double> get abotPassedRouteDistances =>
+      Set.unmodifiable(_abotPassedRouteDist);
+
+  void _resetAbotSync() {
+    _deviceStepRouteDist = const <double>[];
+    _abotHudIndex = null;
+    _abotHudAt = null;
+    _abotProgress = null;
+    _abotProgressAt = null;
+    _abotPassedRouteDist.clear();
+  }
+
+  // ============================================================
   // GPS STATUS PROXY
   // ============================================================
 
@@ -117,6 +166,7 @@ class TripManager extends ChangeNotifier {
     _simulating = false;
     _lastRerouteAt = null;
     _lastMqttGpsAt = null;
+    _resetAbotSync();
     notifyListeners();
 
     debugPrint('[TRIP] === Mulai ke $destinationName ===');
@@ -347,6 +397,7 @@ class TripManager extends ChangeNotifier {
     _isRerouting = false;
     _lastRerouteAt = null;
     _lastMqttGpsAt = null;
+    _resetAbotSync();
 
     final message = AbotMessage.tripEnd();
 
@@ -419,12 +470,63 @@ class TripManager extends ChangeNotifier {
       case 'status':
       case 'hb':
         debugPrint('[ABOT MQTT] Status ESP32: $message');
+        if (type == 'status') _readAbotProgress(message['prog']);
         _resyncRouteIfNeeded(message);
+        break;
+
+      case 'hud':
+        _onAbotHud(message);
+        break;
+
+      case 'passed':
+        _onAbotPassed(message);
+        break;
+
+      case 'step':
+        _readAbotProgress(message['prog']);
         break;
 
       default:
         debugPrint('[ABOT MQTT] Tipe pesan belum ditangani: $type');
     }
+  }
+
+  void _onAbotHud(Map<String, dynamic> message) {
+    if (state != TripState.active) return;
+    final i = _toInt(message['i']);
+    if (i == null) return;
+    _abotHudIndex = i;
+    _abotHudAt = DateTime.now();
+    notifyListeners();
+  }
+
+  void _onAbotPassed(Map<String, dynamic> message) {
+    if (state != TripState.active) return;
+    final i = _toInt(message['i']);
+    if (i == null) return;
+    if (i >= 0 && i < _deviceStepRouteDist.length) {
+      _abotPassedRouteDist.add(_deviceStepRouteDist[i]);
+    }
+    if (_abotHudIndex == i) {
+      _abotHudIndex = null;
+      _abotHudAt = null;
+    }
+    notifyListeners();
+  }
+
+  void _readAbotProgress(Object? raw) {
+    if (state != TripState.active) return;
+    final prog = raw is num ? raw.toDouble() : double.tryParse('$raw');
+    if (prog == null || !prog.isFinite) return;
+    _abotProgress = prog;
+    _abotProgressAt = DateTime.now();
+    notifyListeners();
+  }
+
+  static int? _toInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.round();
+    return int.tryParse('$value');
   }
 
   /// ack/nack boleh menyebut sasarannya (`for`), abaikan ack untuk pesan lain.
@@ -651,7 +753,10 @@ class TripManager extends ChangeNotifier {
 
       final size = convert.utf8.encode(message.toJsonString()).length;
 
-      if (size <= maxRoutePayloadBytes) return message;
+      if (size <= maxRoutePayloadBytes) {
+        _rememberDeviceSteps(steps.map((s) => s.routeDistance).toList());
+        return message;
+      }
 
       if (!importantOnly) {
         importantOnly = true;
@@ -664,12 +769,27 @@ class TripManager extends ChangeNotifier {
           '[TRIP] Payload rute $size byte, masih >$maxRoutePayloadBytes '
           'walau titik sudah $points',
         );
+        _rememberDeviceSteps(steps.map((s) => s.routeDistance).toList());
         return message;
       }
 
       points = points ~/ 2;
       debugPrint('[TRIP] Payload rute $size byte, coba $points titik');
     }
+  }
+
+  /// Simpan urutan langkah yang dikirim; indeks dari ABOT merujuk ke sini.
+  /// Bila daftar berubah (reroute / rute dipangkas), status sinkron lama
+  /// tidak berlaku lagi.
+  void _rememberDeviceSteps(List<double> routeDistances) {
+    final same = routeDistances.length == _deviceStepRouteDist.length &&
+        Iterable<int>.generate(routeDistances.length).every(
+          (i) => routeDistances[i] == _deviceStepRouteDist[i],
+        );
+    if (same) return;
+
+    _resetAbotSync();
+    _deviceStepRouteDist = List<double>.unmodifiable(routeDistances);
   }
 
   // ============================================================

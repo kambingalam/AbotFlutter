@@ -1100,6 +1100,8 @@ class _DrivingScreenState extends State<DrivingScreen>
       }
     }
 
+    final syncBanner = offRoute ? null : _abotSyncBanner(manager, next, distAlong);
+
     return Scaffold(
       body: Stack(
         children: [
@@ -1204,6 +1206,11 @@ class _DrivingScreenState extends State<DrivingScreen>
 
                   children: [
                     if (topCard != null) topCard,
+
+                    if (syncBanner != null) ...[
+                      const SizedBox(height: 6),
+                      syncBanner,
+                    ],
 
                     if (offRoute || manager.isRerouting) ...[
                       if (topCard != null) const SizedBox(height: 8),
@@ -1583,6 +1590,97 @@ class _DrivingScreenState extends State<DrivingScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // SINKRON DENGAN LAYAR ABOT
+  // ============================================================
+
+  /// Selisih progres HP vs ABOT (meter) yang dianggap "tidak sinkron".
+  /// GPS dikirim ke ABOT tiap 2 detik, jadi selisih wajar < 50 m.
+  static const double abotLagWarnM = 100.0;
+
+  /// Langkah yang ditampilkan ABOT dianggap selesai bila HP sudah lewat
+  /// sejauh ini (firmware tidak selalu mengirim "passed").
+  static const double abotHudStaleAfterM = 15.0;
+
+  /// Label kecil di bawah kartu instruksi:
+  ///  - peringatan bila progres ABOT tertinggal / mendahului HP,
+  ///  - "Tampil juga di layar ABOT" bila belokan sama dengan OLED ABOT,
+  ///  - "ABOT menampilkan belokan lain" bila berbeda.
+  Widget? _abotSyncBanner(TripManager manager, NavStep? next, double distAlong) {
+    final abotProgress = manager.abotProgress;
+    if (abotProgress != null) {
+      final lag = distAlong - abotProgress;
+      if (lag.abs() >= abotLagWarnM) {
+        final meters = lag.abs().round();
+        return _syncChip(
+          icon: Icons.sync_problem_rounded,
+          color: Colors.orange.shade800,
+          text: lag > 0
+              ? 'ABOT tertinggal $meters m — data GPS mungkin tidak sampai'
+              : 'Posisi di ABOT $meters m lebih depan dari HP',
+        );
+      }
+    }
+
+    final hudDistance = manager.abotHudRouteDistance;
+    if (hudDistance == null || distAlong > hudDistance + abotHudStaleAfterM) {
+      return null;
+    }
+
+    final sameStep =
+        next != null && (next.routeDistance - hudDistance).abs() < 1.0;
+    return sameStep
+        ? _syncChip(
+            icon: Icons.check_circle_rounded,
+            color: Colors.green.shade700,
+            text: 'Tampil juga di layar ABOT',
+          )
+        : _syncChip(
+            icon: Icons.info_outline_rounded,
+            color: Colors.blueGrey.shade600,
+            text: 'ABOT menampilkan belokan lain',
+          );
+  }
+
+  Widget _syncChip({
+    required IconData icon,
+    required Color color,
+    required String text,
+  }) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          boxShadow: AppShadows.card,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.memory, color: Colors.white, size: 15),
+            const SizedBox(width: 4),
+            Icon(icon, color: Colors.white, size: 15),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
