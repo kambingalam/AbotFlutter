@@ -17,6 +17,14 @@ class BackgroundService {
   static String? _lastText;
   static DateTime? _lastUpdateAt;
 
+  // Teks terakhir dari layar mengemudi, untuk menyusun ulang notifikasi
+  // saat peringatan ABOT muncul / hilang.
+  static String? _lastDistanceText;
+  static String? _lastEtaText;
+
+  /// Peringatan singkat (mis. "ABOT terputus") di depan teks notifikasi.
+  static String? _alertNote;
+
   static final StreamController<void> _stopRequests =
       StreamController<void>.broadcast();
 
@@ -86,6 +94,8 @@ class BackgroundService {
 
       final title = _title(destinationName);
       final text = _text(distanceText, etaText);
+      _lastDistanceText = distanceText;
+      _lastEtaText = etaText;
 
       if (await FlutterForegroundTask.isRunningService) {
         debugPrint('[BG] Already running, refreshing notification');
@@ -131,6 +141,8 @@ class BackgroundService {
   }) async {
     final title = _title(destinationName);
     final text = _text(distanceText, etaText);
+    _lastDistanceText = distanceText;
+    _lastEtaText = etaText;
 
     if (title == _lastTitle && text == _lastText) return;
 
@@ -162,6 +174,9 @@ class BackgroundService {
     _lastTitle = null;
     _lastText = null;
     _lastUpdateAt = null;
+    _lastDistanceText = null;
+    _lastEtaText = null;
+    _alertNote = null;
 
     if (!await FlutterForegroundTask.isRunningService) return;
 
@@ -182,6 +197,30 @@ class BackgroundService {
   static String _title(String destinationName) =>
       'ABOT Driver · $destinationName';
 
-  static String _text(String distanceText, String etaText) =>
-      '$distanceText · $etaText';
+  static String _text(String distanceText, String etaText) {
+    final note = _alertNote;
+    final base = '$distanceText · $etaText';
+    return note == null ? base : '⚠ $note · $base';
+  }
+
+  /// Pasang / hapus peringatan di notifikasi navigasi (null = hapus).
+  /// Langsung diperbarui tanpa menunggu jeda 5 detik.
+  static void setAlertNote(String? note) {
+    if (note == _alertNote) return;
+    _alertNote = note;
+
+    final title = _lastTitle;
+    final distance = _lastDistanceText;
+    final eta = _lastEtaText;
+    if (title == null || distance == null || eta == null) return;
+
+    unawaited(() async {
+      try {
+        if (!await FlutterForegroundTask.isRunningService) return;
+        await _pushUpdate(title, _text(distance, eta));
+      } catch (e) {
+        debugPrint('[BG] Gagal memperbarui peringatan: $e');
+      }
+    }());
+  }
 }

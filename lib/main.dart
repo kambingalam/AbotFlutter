@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import 'screens/splash_screen.dart';
 
+import 'services/abot_alert_service.dart';
 import 'services/abot_conversation_service.dart';
 import 'services/abot_device_state.dart';
 import 'services/abot_mqtt_service.dart';
@@ -22,6 +23,11 @@ import 'services/trip_manager.dart';
 import 'services/tts_service.dart';
 
 import 'theme/app_theme.dart';
+
+/// Dipakai AbotAlertService untuk menampilkan banner/snackbar di layar mana
+/// pun yang sedang terbuka.
+final GlobalKey<ScaffoldMessengerState> rootMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -193,6 +199,20 @@ class AbotDriverApp extends StatelessWidget {
             );
           },
         ),
+
+        // ============================================================
+        // PERINGATAN: baterai ABOT rendah & ABOT terputus saat trip
+        // ============================================================
+        Provider<AbotAlertService>(
+          lazy: false,
+          create: (context) => AbotAlertService(
+            device: context.read<AbotDeviceState>(),
+            trip: context.read<TripManager>(),
+            tts: context.read<TtsService>(),
+            messengerKey: rootMessengerKey,
+          ),
+          dispose: (_, service) => service.dispose(),
+        ),
       ],
 
       child: Selector<SettingsService, AppTheme>(
@@ -201,6 +221,7 @@ class AbotDriverApp extends StatelessWidget {
           return MaterialApp(
             title: 'ABOT Driver',
             debugShowCheckedModeBanner: false,
+            scaffoldMessengerKey: rootMessengerKey,
             theme: buildAppTheme(),
             darkTheme: buildAppDarkTheme(),
             themeMode: _themeModeFrom(theme),
