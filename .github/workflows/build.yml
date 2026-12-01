@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Samakan dengan PC pengembang: Temurin JDK 17 (lihat `flutter config --jdk-dir`).
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -37,7 +37,30 @@ jobs:
       - run: |
           if [ -d test ]; then flutter test; else echo "No test directory, skipping"; fi
 
-      - run: flutter build apk --release
+      - name: flutter build apk --release
+        run: |
+          set -o pipefail
+          flutter build apk --release 2>&1 | tee build.log
+
+      # Log Actions hanya bisa dibaca setelah login; ringkasan error ditulis sebagai
+      # anotasi agar terlihat langsung di halaman run (dan lewat API publik).
+      - name: Ringkas error build
+        if: failure()
+        run: |
+          {
+            echo "== Baris penting =="
+            grep -nE "What went wrong|FAILURE|BUILD FAILED|error:|Error:|^e: |Exception|Could not|> " build.log | head -n 80 || true
+            echo "== 60 baris terakhir =="
+            tail -n 60 build.log
+          } > build-errors.txt
+          message=$(sed -e 's/%/%25/g' -e 's/\r//g' build-errors.txt | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=flutter build apk gagal::${message}"
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
 
       - uses: actions/upload-artifact@v4
         with:
