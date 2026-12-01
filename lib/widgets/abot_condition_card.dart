@@ -17,12 +17,24 @@ class AbotConditionCard extends StatefulWidget {
   /// Hasil ping terakhir, mis. "PONG 180 ms" atau "Tidak ada PONG".
   final String? pingResult;
 
+  /// Ubah volume ke level baru (0..AbotDeviceState.volumeMax).
+  final ValueChanged<int>? onVolumeChanged;
+
+  /// Buka dialog putar dari link.
+  final VoidCallback? onPlayLink;
+
+  /// Hentikan musik.
+  final VoidCallback? onStopMusic;
+
   const AbotConditionCard({
     super.key,
     required this.device,
     this.onPing,
     this.pinging = false,
     this.pingResult,
+    this.onVolumeChanged,
+    this.onPlayLink,
+    this.onStopMusic,
   });
 
   /// Sama dengan HEAP_CRITICAL_BYTES di firmware (blok internal terbesar).
@@ -223,6 +235,14 @@ class _AbotConditionCardState extends State<AbotConditionCard> {
                 ),
               ],
 
+              // ---------------- Audio ----------------
+              if (hasData && widget.onVolumeChanged != null) ...[
+                const SizedBox(height: 6),
+                const Divider(height: 1),
+                const SizedBox(height: 4),
+                _audioControls(device),
+              ],
+
               // ---------------- Ping ----------------
               if (widget.onPing != null) ...[
                 const SizedBox(height: 8),
@@ -282,6 +302,68 @@ class _AbotConditionCardState extends State<AbotConditionCard> {
         _row(Icons.route, 'Navigasi', _trip(device), Colors.grey.shade700),
         _row(Icons.restart_alt, 'Restart terakhir', reset.text, reset.color),
         _row(Icons.sd_storage, 'Memori', memory.text, memory.color),
+      ],
+    );
+  }
+
+  Widget _audioControls(AbotDeviceState device) {
+    final enabled = device.isOnline;
+    final level = device.volumeLevel;
+    const max = AbotDeviceState.volumeMax;
+
+    final String label;
+    if (level == null) {
+      label = 'Volume -';
+    } else if (level == 0) {
+      label = 'Bisu';
+    } else {
+      label = 'Volume $level/$max';
+    }
+
+    void change(int delta) {
+      final current = level ?? 3;
+      widget.onVolumeChanged?.call(current + delta);
+    }
+
+    return Row(
+      children: [
+        IconButton(
+          tooltip: 'Kecilkan',
+          visualDensity: VisualDensity.compact,
+          onPressed: enabled && (level == null || level > 0)
+              ? () => change(-1)
+              : null,
+          icon: Icon(level == 0 ? Icons.volume_off : Icons.volume_down),
+        ),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        IconButton(
+          tooltip: 'Keraskan',
+          visualDensity: VisualDensity.compact,
+          onPressed: enabled && (level == null || level < max)
+              ? () => change(1)
+              : null,
+          icon: const Icon(Icons.volume_up),
+        ),
+        const Spacer(),
+        if (device.musicRequested)
+          IconButton(
+            tooltip: 'Hentikan musik',
+            visualDensity: VisualDensity.compact,
+            onPressed: enabled ? widget.onStopMusic : null,
+            icon: const Icon(Icons.stop_circle_outlined),
+          ),
+        IconButton(
+          tooltip: 'Putar dari link',
+          visualDensity: VisualDensity.compact,
+          onPressed: enabled ? widget.onPlayLink : null,
+          icon: Icon(
+            Icons.music_note,
+            color: device.musicRequested ? AppColors.primary : null,
+          ),
+        ),
       ],
     );
   }

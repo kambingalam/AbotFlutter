@@ -894,6 +894,9 @@ class AbotMqttService {
             (data['url'] as String).trim().isNotEmpty;
       case 'music_stop':
         return true;
+      case 'vol':
+        // Tanpa "v" = minta level saat ini; dengan "v" = atur 0..5.
+        return data['v'] == null || data['v'] is int;
       case 'trip_start':
       case 'trip_end':
       case 'reset':

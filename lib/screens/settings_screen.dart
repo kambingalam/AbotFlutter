@@ -8,6 +8,7 @@ import '../services/settings_service.dart';
 import '../services/trip_manager.dart';
 import '../services/tts_service.dart';
 import '../widgets/firmware_ota_card.dart';
+import '../widgets/play_link_dialog.dart';
 
 import 'ble_diagnostic_screen.dart';
 
@@ -168,46 +169,8 @@ class SettingsScreen extends StatelessWidget {
 
   Future<void> _playFromLink(BuildContext context) async {
     final trip = context.read<TripManager>();
-    var draft = '';
 
-    final url = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Putar dari link'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              onChanged: (v) => draft = v,
-              decoration: const InputDecoration(
-                labelText: 'URL audio',
-                helperText: 'Link langsung ke file mp3/aac',
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Device mengunduh audio sendiri lewat WiFi, jadi link harus publik.',
-              style: TextStyle(fontSize: 12),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, draft.trim()),
-            child: const Text('Putar'),
-          ),
-        ],
-      ),
-    );
+    final url = await showPlayLinkDialog(context);
 
     if (!context.mounted) return;
 

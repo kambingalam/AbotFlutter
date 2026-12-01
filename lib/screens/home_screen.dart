@@ -16,6 +16,7 @@ import '../services/trip_manager.dart';
 import '../theme/app_theme.dart';
 import '../widgets/abot_battery_chip.dart';
 import '../widgets/abot_condition_card.dart';
+import '../widgets/play_link_dialog.dart';
 import '../widgets/abot_status_chip.dart';
 import '../widgets/onboarding_overlay.dart';
 import '../widgets/search_bar_button.dart';
@@ -138,6 +139,36 @@ class _HomeScreenState extends State<HomeScreen> {
         _pingResult = 'Gagal: $message';
       });
     }
+  }
+
+  // ============================================================
+  // AUDIO (volume & musik lewat AbotDeviceState)
+  // ============================================================
+  void _sendToAbot(void Function(AbotDeviceState device) action, String? ok) {
+    final device = context.read<AbotDeviceState>();
+
+    try {
+      action(device);
+      if (ok != null) _showSnack(ok);
+    } catch (error) {
+      final message = error is StateError ? error.message : '$error';
+      _showSnack('Gagal kirim ke ABOT: $message');
+    }
+  }
+
+  void _setVolume(int level) {
+    _sendToAbot((device) => device.setVolume(level), null);
+  }
+
+  Future<void> _playLink() async {
+    final url = await showPlayLinkDialog(context);
+    if (!mounted || url == null) return;
+
+    _sendToAbot((device) => device.playUrl(url), 'Perintah putar terkirim');
+  }
+
+  void _stopMusic() {
+    _sendToAbot((device) => device.stopMusic(), 'Perintah stop terkirim');
   }
 
   // ============================================================
@@ -385,6 +416,9 @@ class _HomeScreenState extends State<HomeScreen> {
               onPing: _pingAbot,
               pinging: _pinging,
               pingResult: _pingResult,
+              onVolumeChanged: _setVolume,
+              onPlayLink: _playLink,
+              onStopMusic: _stopMusic,
             ),
           ),
 

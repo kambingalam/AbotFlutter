@@ -113,6 +113,19 @@ class AbotDeviceState extends ChangeNotifier {
   bool batteryHasSensor = false;
   bool batteryCharging = false;
 
+  // Audio (firmware: {"t":"vol","v":0..5} -> {"t":"ack","for":"vol","v":n}).
+  static const int volumeMax = 5;
+
+  /// Level volume terakhir yang dilaporkan ABOT (0 = bisu). Null = belum tahu.
+  int? volumeLevel;
+
+  /// true setelah ABOT meng-ack "play", false setelah ack "music_stop".
+  /// Firmware tidak melaporkan kapan lagu selesai, jadi ini hanya perkiraan.
+  bool musicRequested = false;
+
+  /// Alasan penolakan terakhir dari ABOT (nack), mis. "bad_url".
+  String? lastNack;
+
   // ------------------------------------------------------------------
   // Aksi
   // ------------------------------------------------------------------
@@ -135,6 +148,32 @@ class AbotDeviceState extends ChangeNotifier {
       _connectInProgress = false;
       _refreshStatus();
     }
+  }
+
+  /// Atur volume speaker ABOT (0..[volumeMax]). Melempar StateError bila
+  /// ABOT belum terhubung.
+  void setVolume(int level) {
+    final clamped = level < 0 ? 0 : (level > volumeMax ? volumeMax : level);
+    _send({'t': 'vol', 'v': clamped});
+
+    // Tampilkan langsung; ack dari ABOT akan mengoreksi bila berbeda.
+    volumeLevel = clamped;
+    notifyListeners();
+  }
+
+  /// Minta level volume saat ini tanpa mengubahnya.
+  void requestVolume() => _send({'t': 'vol'});
+
+  /// Putar audio dari URL publik (ABOT mengunduh sendiri lewat WiFi).
+  void playUrl(String url) {
+    lastNack = null;
+    _send({'t': 'play', 'url': url.trim()});
+  }
+
+  void stopMusic() => _send({'t': 'music_stop'});
+
+  void _send(Map<String, dynamic> message) {
+    _mqtt.publishJson(message, requireAuthentication: true);
   }
 
   // ------------------------------------------------------------------
@@ -164,9 +203,31 @@ class AbotDeviceState extends ChangeNotifier {
         final version = message['ver'];
         if (version != null) firmwareVersion = version.toString();
         break;
+
+      case 'ack':
+        _readAck(message);
+        break;
+
+      case 'nack':
+        lastNack = message['why']?.toString();
+        break;
     }
 
     _refreshStatus(forceNotify: true);
+  }
+
+  void _readAck(Map<String, dynamic> m) {
+    switch (m['for']?.toString()) {
+      case 'vol':
+        volumeLevel = _asInt(m['v']) ?? volumeLevel;
+        break;
+      case 'play':
+        musicRequested = true;
+        break;
+      case 'music_stop':
+        musicRequested = false;
+        break;
+    }
   }
 
   void _readHeartbeat(Map<String, dynamic> m) {
@@ -258,6 +319,11 @@ class AbotDeviceState extends ChangeNotifier {
 
       if (next == AbotLinkStatus.online) {
         _offlineSince = null;
+
+        // Baru tersambung: tanyakan volume sekali (jawaban lewat ack).
+        if (volumeLevel == null) {
+          scheduleMicrotask(_requestVolumeQuietly);
+        }
       } else if (isDown && (wasUp || _offlineSince == null)) {
         _offlineSince = DateTime.now();
       }
@@ -267,6 +333,15 @@ class AbotDeviceState extends ChangeNotifier {
 
     if (notify && (changed || forceNotify)) {
       notifyListeners();
+    }
+  }
+
+  void _requestVolumeQuietly() {
+    if (_disposed || !_mqtt.isReady) return;
+    try {
+      requestVolume();
+    } catch (_) {
+      // Tidak penting; volume tampil "-" sampai pengguna mengubahnya.
     }
   }
 

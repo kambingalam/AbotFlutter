@@ -147,6 +147,19 @@ class OtaService extends ChangeNotifier {
   String? get statusNote => _statusNote;
   int? get battery => _battery;
 
+  /// Batas waktu firmware menunggu tombol ACTION (OTA_CONFIRM_TIMEOUT_MS).
+  static const Duration deviceConfirmTimeout = Duration(seconds: 45);
+
+  DateTime? _confirmDeadline;
+
+  /// Kapan ABOT membatalkan OTA bila tombol ACTION tidak ditekan.
+  /// Null bila ABOT tidak sedang menunggu konfirmasi.
+  DateTime? get deviceConfirmDeadline => _confirmDeadline;
+
+  /// true saat ABOT menunggu pengemudi menekan ACTION (OTA lewat MQTT).
+  bool get awaitingDeviceConfirm =>
+      _phase == OtaPhase.fetchingManifest && _confirmDeadline != null;
+
   bool get isRunning => _runningPhases.contains(_phase);
   bool get isChecking => _phase == OtaPhase.checking;
   bool get canCancel => _cancellablePhases.contains(_phase);
@@ -409,6 +422,16 @@ class OtaService extends ChangeNotifier {
 
     final note = m['message']?.toString();
     _statusNote = (note != null && note.isNotEmpty) ? note : null;
+
+    // Firmware 3.53.x: {"stage":"manifest","message":"Tekan ACTION di
+    // perangkat untuk konfirmasi"} lalu menunggu tombol maks. 45 detik.
+    final waitsForButton = next == OtaPhase.fetchingManifest &&
+        (note ?? '').toUpperCase().contains('ACTION');
+    if (waitsForButton) {
+      _confirmDeadline ??= DateTime.now().add(deviceConfirmTimeout);
+    } else {
+      _confirmDeadline = null;
+    }
 
     _progress = percent / 100;
     _setPhase(next);
@@ -707,6 +730,7 @@ class OtaService extends ChangeNotifier {
 
   void _setPhase(OtaPhase next) {
     _phase = next;
+    if (next != OtaPhase.fetchingManifest) _confirmDeadline = null;
     _notify();
   }
 
