@@ -837,7 +837,8 @@ class AbotMqttService {
   }
 
   void requestStatus() {
-    publishJson({'t': 'get_status'}, requireAuthentication: true);
+    // Firmware mengenal perintah "status" (bukan "get_status").
+    publishJson({'t': 'status'}, requireAuthentication: true);
   }
 
   // ============================================================
@@ -897,7 +898,7 @@ class AbotMqttService {
       case 'trip_end':
       case 'reset':
       case 'ping':
-      case 'get_status':
+      case 'status':
       case 'ota_start':
       case 'ota_cancel':
       case 'ota_accepted':
