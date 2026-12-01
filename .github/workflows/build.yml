@@ -14,7 +14,8 @@ jobs:
       - run: flutter config --no-analytics
       - run: flutter pub get
       - run: sed -i 's/fileMode/isFile()/g' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterPlugin.kt"
-      - run: flutter analyze || true
+      # Gagal hanya untuk error Dart; info/warning lint tidak menghentikan build.
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: |
           if [ -d test ]; then flutter test; else echo "No test directory, skipping"; fi
       - run: flutter build apk --release

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/abot_mqtt_service.dart';
+import '../services/abot_log_service.dart';
 import '../services/haptic_service.dart';
 import '../services/ota_service.dart';
 import '../services/settings_service.dart';
@@ -11,6 +12,7 @@ import '../widgets/firmware_ota_card.dart';
 import '../widgets/play_link_dialog.dart';
 
 import 'ble_diagnostic_screen.dart';
+import 'device_log_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -387,6 +389,34 @@ class SettingsScreen extends StatelessWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const BleDiagnosticScreen()),
+              );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_rounded),
+            title: const Text('Log Perangkat ABOT'),
+            subtitle: Builder(
+              builder: (context) {
+                final logs = context.watch<AbotLogService>();
+                final errors = logs.errorCount;
+                final warnings = logs.warningCount;
+                return Text(
+                  logs.lines.isEmpty
+                      ? 'Log dari ABOT lewat MQTT (tanpa kabel serial)'
+                      : '${logs.lines.length} baris · $errors error · '
+                          '$warnings peringatan',
+                );
+              },
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () async {
+              await HapticService.select();
+
+              if (!context.mounted) return;
+
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const DeviceLogScreen()),
               );
             },
           ),

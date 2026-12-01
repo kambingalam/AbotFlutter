@@ -9,6 +9,7 @@ import 'screens/splash_screen.dart';
 import 'services/abot_alert_service.dart';
 import 'services/abot_conversation_service.dart';
 import 'services/abot_device_state.dart';
+import 'services/abot_log_service.dart';
 import 'services/abot_mqtt_service.dart';
 import 'services/background_service.dart';
 import 'services/ble_diagnostic_service.dart';
@@ -112,6 +113,14 @@ class AbotDriverApp extends StatelessWidget {
           lazy: false,
           create: (context) =>
               AbotConversationService(context.read<AbotMqttService>()),
+        ),
+
+        // ============================================================
+        // LOG PERANGKAT ({"t":"log"} dari ABOT)
+        // ============================================================
+        ChangeNotifierProvider<AbotLogService>(
+          lazy: false,
+          create: (context) => AbotLogService(context.read<AbotMqttService>()),
         ),
 
         // ============================================================
