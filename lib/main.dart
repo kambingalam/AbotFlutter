@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import 'screens/splash_screen.dart';
 
+import 'services/abot_conversation_service.dart';
 import 'services/abot_device_state.dart';
 import 'services/abot_mqtt_service.dart';
 import 'services/background_service.dart';
@@ -95,6 +96,16 @@ class AbotDriverApp extends StatelessWidget {
         // ============================================================
         ChangeNotifierProvider<AbotDeviceState>(
           create: (context) => AbotDeviceState(context.read<AbotMqttService>()),
+        ),
+
+        // ============================================================
+        // RIWAYAT OBROLAN (stt_result / llm_reply dari ABOT)
+        // ============================================================
+        ChangeNotifierProvider<AbotConversationService>(
+          // lazy: false agar obrolan tetap tercatat walau layar belum dibuka.
+          lazy: false,
+          create: (context) =>
+              AbotConversationService(context.read<AbotMqttService>()),
         ),
 
         // ============================================================

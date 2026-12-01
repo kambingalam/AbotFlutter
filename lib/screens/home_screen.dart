@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../config/app_config.dart';
 import '../models/place.dart';
+import '../services/abot_conversation_service.dart';
 import '../services/abot_device_state.dart';
 import '../services/abot_mqtt_service.dart';
 import '../services/gps_service.dart';
@@ -20,6 +21,7 @@ import '../widgets/play_link_dialog.dart';
 import '../widgets/abot_status_chip.dart';
 import '../widgets/onboarding_overlay.dart';
 import '../widgets/search_bar_button.dart';
+import 'conversation_screen.dart';
 import 'preview_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
@@ -257,6 +259,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openConversation() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const ConversationScreen(),
+      ),
+    );
+  }
+
   Future<void> _finishOnboarding() async {
     final settingsService = context.read<SettingsService>();
 
@@ -283,6 +293,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final manager = context.watch<TripManager>();
     final device = context.watch<AbotDeviceState>();
+    final unreadChat = context.select<AbotConversationService, int>(
+      (chat) => chat.unread,
+    );
 
     final userPos = _userLatLng(manager);
     final surface = Theme.of(context).colorScheme.surface;
@@ -380,6 +393,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ],
                       ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Badge(
+                    isLabelVisible: unreadChat > 0,
+                    label: Text(unreadChat > 9 ? '9+' : '$unreadChat'),
+                    child: _circleButton(
+                      surface: surface,
+                      icon: Icons.forum_outlined,
+                      onTap: _openConversation,
                     ),
                   ),
                   const SizedBox(width: 8),
