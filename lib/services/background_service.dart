@@ -223,4 +223,22 @@ class BackgroundService {
       }
     }());
   }
+
+  /// Ganti notifikasi navigasi menjadi "Sudah sampai". Dipanggil saat tiba
+  /// di tujuan, termasuk ketika aplikasi di latar belakang (layar mengemudi
+  /// baru menghentikan service saat aplikasi dibuka lagi).
+  static void showArrived(String destinationName) {
+    _alertNote = null;
+    final title = 'ABOT Driver · Sudah sampai';
+    final text = '✅ Anda sudah sampai di $destinationName';
+
+    unawaited(() async {
+      try {
+        if (!await FlutterForegroundTask.isRunningService) return;
+        await _pushUpdate(title, text);
+      } catch (e) {
+        debugPrint('[BG] Gagal menampilkan notifikasi tiba: $e');
+      }
+    }());
+  }
 }

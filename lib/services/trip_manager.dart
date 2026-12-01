@@ -66,6 +66,11 @@ class TripManager extends ChangeNotifier {
   Position? lastPosition;
   String? errorMessage;
 
+  /// Siapa yang pertama mendeteksi tiba di tujuan: 'abot' (pesan "arrived"
+  /// dari firmware), 'hp' (GPS HP <= [arrivalRadiusM]) atau 'simulasi'.
+  /// Null = belum tiba.
+  String? arrivedBy;
+
   bool _isRerouting = false;
   bool get isRerouting => _isRerouting;
 
@@ -167,6 +172,7 @@ class TripManager extends ChangeNotifier {
     _lastRerouteAt = null;
     _lastMqttGpsAt = null;
     _resetAbotSync();
+    arrivedBy = null;
     notifyListeners();
 
     debugPrint('[TRIP] === Mulai ke $destinationName ===');
@@ -426,7 +432,7 @@ class TripManager extends ChangeNotifier {
       debugPrint('[ABOT BLE] ${msg.type}');
 
       if (msg.type == 'arrived') {
-        _triggerArrival();
+        _triggerArrival(source: 'abot');
       } else if (msg.type == 'pong') {
         debugPrint('[ABOT BLE] PONG diterima');
       }
@@ -446,7 +452,7 @@ class TripManager extends ChangeNotifier {
 
     switch (type) {
       case 'arrived':
-        _triggerArrival();
+        _triggerArrival(source: 'abot');
         break;
 
       case 'pong':
@@ -619,7 +625,7 @@ class TripManager extends ChangeNotifier {
       );
 
       if (distance <= arrivalRadiusM) {
-        _triggerArrival();
+        _triggerArrival(source: 'hp');
       }
     }
   }
@@ -860,7 +866,7 @@ class TripManager extends ChangeNotifier {
     if (trip != null &&
         distanceAlongRoute >= trip.totalDistance - 5 &&
         state == TripState.active) {
-      _triggerArrival();
+      _triggerArrival(source: 'simulasi');
     }
   }
 
@@ -872,12 +878,13 @@ class TripManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _triggerArrival() {
+  void _triggerArrival({required String source}) {
     if (state == TripState.arrived) return;
     if (state != TripState.active) return;
 
     state = TripState.arrived;
-    debugPrint('[TRIP] Arrived');
+    arrivedBy = source;
+    debugPrint('[TRIP] Arrived (dideteksi oleh $source)');
     notifyListeners();
   }
 }

@@ -12,7 +12,9 @@ import 'tts_service.dart';
 ///  - baterai ABOT rendah (<= 20 %) dan kritis (<= 10 %), hanya bila sensor
 ///    BAT_SENSE di PCB terbaca (firmware >= 3.53.2, "bsrc":"adc");
 ///  - ABOT terputus saat trip berjalan (lebih dari [offlineGrace]) dan
-///    pemberitahuan saat tersambung lagi.
+///    pemberitahuan saat tersambung lagi;
+///  - tiba di tujuan (pesan "arrived" dari ABOT atau GPS HP): suara, getar
+///    dan notifikasi latar, juga saat aplikasi tidak sedang dibuka.
 ///
 /// Disampaikan lewat banner/snackbar di aplikasi, getar, suara (TTS, hanya
 /// saat trip) dan teks di notifikasi navigasi latar belakang.
@@ -51,12 +53,34 @@ class AbotAlertService {
   DateTime? _downSince;
   bool _offlineAlerted = false;
 
+  TripState? _lastTripState;
+
   bool get _tripActive => trip.state == TripState.active;
 
   void _evaluate() {
     if (_disposed) return;
+    _checkArrival();
     _checkBattery();
     _checkConnection();
+  }
+
+  // ------------------------------------------------------------------
+  // Tiba di tujuan
+  // ------------------------------------------------------------------
+  void _checkArrival() {
+    final state = trip.state;
+    final changed = state != _lastTripState;
+    _lastTripState = state;
+    if (!changed || state != TripState.arrived) return;
+
+    final destination = trip.currentTrip?.destinationName ?? 'tujuan';
+    debugPrint('[ALERT] Tiba di $destination (oleh ${trip.arrivedBy})');
+
+    unawaited(HapticService.success());
+    // speakArrived hanya bicara sekali per tujuan walau layar mengemudi /
+    // ArrivedScreen juga memanggilnya.
+    unawaited(tts.speakArrived(destination));
+    BackgroundService.showArrived(destination);
   }
 
   // ------------------------------------------------------------------

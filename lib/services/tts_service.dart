@@ -264,8 +264,23 @@ class TtsService extends ChangeNotifier {
   }
 
   Future<void> speakArrived(String destinationName) async {
+    // Bisa dipanggil dari layar mengemudi (sisa rute <= 30 m), AbotAlertService
+    // (state arrived, juga saat aplikasi di latar) dan ArrivedScreen.
+    // Ucapkan sekali saja per tujuan.
+    final last = _arrivedAnnouncedAt;
+    if (_arrivedAnnouncedFor == destinationName &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10)) {
+      return;
+    }
+    _arrivedAnnouncedFor = destinationName;
+    _arrivedAnnouncedAt = DateTime.now();
+
     await speak('Anda sudah sampai di $destinationName. Terima kasih.');
   }
+
+  String? _arrivedAnnouncedFor;
+  DateTime? _arrivedAnnouncedAt;
 
   Future<void> speakTripStart(String destinationName) async {
     await speak('Mulai perjalanan ke $destinationName. Hati-hati di jalan.');
