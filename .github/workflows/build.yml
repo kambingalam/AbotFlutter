@@ -1,25 +1,46 @@
 name: Build APK
+
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # Samakan dengan PC pengembang: Temurin JDK 17 (lihat `flutter config --jdk-dir`).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Proyek Android (AGP 9.1, Gradle 9.3.1, Kotlin 2.4) dibuat oleh Flutter 3.47.7
+      # (lihat .metadata). Versi Flutter yang lebih lama tidak kompatibel dengan AGP 9.
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.32'
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - run: flutter --version
       - run: flutter config --no-analytics
       - run: flutter pub get
-      - run: sed -i 's/fileMode/isFile()/g' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterPlugin.kt"
+
       # Gagal hanya untuk error Dart; info/warning lint tidak menghentikan build.
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
       - run: |
           if [ -d test ]; then flutter test; else echo "No test directory, skipping"; fi
+
       - run: flutter build apk --release
+
       - uses: actions/upload-artifact@v4
         with:
           name: app-release.apk
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
