@@ -15,6 +15,7 @@ import '../services/tile_cache_service.dart';
 import '../services/trip_manager.dart';
 import '../theme/app_theme.dart';
 import '../widgets/abot_battery_chip.dart';
+import '../widgets/abot_condition_card.dart';
 import '../widgets/abot_status_chip.dart';
 import '../widgets/onboarding_overlay.dart';
 import '../widgets/search_bar_button.dart';
@@ -41,10 +42,10 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<Map<String, dynamic>>? _mqttSubscription;
   Timer? _pongTimer;
 
-  String _mqttStatus = 'Belum diuji';
-  bool _mqttBusy = false;
-  bool _mqttResponded = false;
-  DateTime? _mqttLastResponse;
+  // Uji ping dari kartu Kondisi ABOT.
+  bool _pinging = false;
+  String? _pingResult;
+  DateTime? _pingSentAt;
 
   @override
   void initState() {
@@ -64,95 +65,78 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ============================================================
-  // MQTT
+  // MQTT (hanya untuk ping; data perangkat ada di AbotDeviceState)
   // ============================================================
   void _listenToMqtt() {
     if (_mqttSubscription != null) return;
 
     final mqtt = context.read<AbotMqttService>();
 
-    _mqttSubscription = mqtt.messages.listen(
-      (message) {
-        if (!mounted) return;
+    _mqttSubscription = mqtt.messages.listen((message) {
+      if (!mounted) return;
+      if (message['t']?.toString() != 'pong') return;
 
-        final type = message['t']?.toString() ?? 'unknown';
+      final sentAt = _pingSentAt;
+      if (sentAt == null) return;
 
-        setState(() {
-          _mqttLastResponse = DateTime.now();
+      final rtt = DateTime.now().difference(sentAt).inMilliseconds;
 
-          switch (type) {
-            case 'pong':
-              _pongTimer?.cancel();
-              _mqttResponded = true;
-              _mqttStatus = 'PONG diterima — ESP32 merespons';
-              break;
-
-            case 'hb':
-              _mqttStatus = 'Heartbeat ESP32 diterima';
-              break;
-
-            case 'status':
-              _mqttStatus = 'Status ESP32 diterima';
-              break;
-
-            default:
-              _mqttStatus = 'Pesan diterima: $type';
-          }
-        });
-      },
-      onError: (Object error) {
-        if (!mounted) return;
-
-        setState(() => _mqttStatus = 'Stream MQTT error: $error');
-      },
-    );
+      _pongTimer?.cancel();
+      setState(() {
+        _pingSentAt = null;
+        _pinging = false;
+        _pingResult = 'PONG $rtt ms · ${_formatTime(DateTime.now())}';
+      });
+    });
   }
 
-  Future<void> _testMqtt() async {
-    if (_mqttBusy) return;
+  Future<void> _pingAbot() async {
+    if (_pinging) return;
 
+    final device = context.read<AbotDeviceState>();
     final mqtt = context.read<AbotMqttService>();
 
     setState(() {
-      _mqttBusy = true;
-      _mqttResponded = false;
-      _mqttStatus = 'Menghubungkan ke broker MQTT...';
+      _pinging = true;
+      _pingResult = 'Menyambung ke ABOT...';
     });
 
     try {
-      // Connect + authentication + retry jika autentikasi sebelumnya gagal.
-      setState(() => _mqttStatus = 'Menunggu autentikasi ESP32...');
-
-      await mqtt.connectAndAuthenticate(
-        timeout: const Duration(seconds: 15),
-      );
+      if (!mqtt.isReady) {
+        await device.connect();
+      }
 
       if (!mounted) return;
 
       if (!mqtt.isReady) {
-        throw StateError('ESP32 belum terautentikasi');
+        throw StateError('ABOT belum terautentikasi');
       }
 
+      _pingSentAt = DateTime.now();
       mqtt.ping();
 
-      setState(() => _mqttStatus = 'PING terkirim — menunggu PONG...');
+      setState(() => _pingResult = 'PING terkirim, menunggu PONG...');
 
       // Hindari status menggantung jika PONG tidak diterima.
       _pongTimer?.cancel();
-
       _pongTimer = Timer(_pongTimeout, () {
-        if (!mounted || _mqttResponded) return;
+        if (!mounted || _pingSentAt == null) return;
 
-        setState(() => _mqttStatus = 'Tidak ada PONG (timeout)');
+        setState(() {
+          _pingSentAt = null;
+          _pinging = false;
+          _pingResult = 'Tidak ada PONG (timeout ${_pongTimeout.inSeconds} dtk)';
+        });
       });
     } catch (error) {
       if (!mounted) return;
 
-      setState(() => _mqttStatus = 'Gagal MQTT: $error');
-    } finally {
-      if (mounted) {
-        setState(() => _mqttBusy = false);
-      }
+      final message = error is StateError ? error.message : '$error';
+      setState(() {
+        _pingSentAt = null;
+        _pinging = false;
+        _pingResult = 'Gagal: $message';
+      });
     }
   }
 
@@ -390,80 +374,17 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
           // ======================================================
-          // MQTT TEST PANEL
+          // KONDISI ABOT
           // ======================================================
           Positioned(
             left: AppSpacing.lg,
             right: AppSpacing.lg,
             bottom: 150 + padding.bottom,
-            child: Material(
-              color: surface,
-              elevation: 3,
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.developer_board,
-                          color: AppColors.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        const Expanded(
-                          child: Text(
-                            'ESP32-S3 · MQTT Test',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          _mqttResponded
-                              ? Icons.check_circle
-                              : Icons.circle_outlined,
-                          color: _mqttResponded ? Colors.green : Colors.grey,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _mqttStatus,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (_mqttLastResponse != null) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        'Respons terakhir: '
-                        '${_formatTime(_mqttLastResponse!)}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _mqttBusy ? null : _testMqtt,
-                        icon: _mqttBusy
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.send),
-                        label: Text(
-                          _mqttBusy ? 'Memproses...' : 'Kirim PING ke ESP32',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            child: AbotConditionCard(
+              device: device,
+              onPing: _pingAbot,
+              pinging: _pinging,
+              pingResult: _pingResult,
             ),
           ),
 
