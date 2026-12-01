@@ -14,6 +14,7 @@ import '../services/settings_service.dart';
 import '../services/tile_cache_service.dart';
 import '../services/trip_manager.dart';
 import '../theme/app_theme.dart';
+import '../widgets/abot_battery_chip.dart';
 import '../widgets/abot_status_chip.dart';
 import '../widgets/onboarding_overlay.dart';
 import '../widgets/search_bar_button.dart';
@@ -45,6 +46,13 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _mqttBusy = false;
   bool _mqttResponded = false;
   DateTime? _mqttLastResponse;
+
+  // Baterai ABOT dari heartbeat/status firmware (>= 3.53.2).
+  bool _batteryKnown = false;
+  int? _batteryPercent;
+  int? _batteryMilliVolts;
+  bool _batterySensor = false;
+  bool _batteryCharging = false;
 
   @override
   void initState() {
@@ -89,10 +97,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
             case 'hb':
               _mqttStatus = 'Heartbeat ESP32 diterima';
+              _updateBattery(message);
               break;
 
             case 'status':
               _mqttStatus = 'Status ESP32 diterima';
+              _updateBattery(message);
               break;
 
             default:
@@ -355,6 +365,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     deviceName: ble.deviceName,
                     onTap: _connectMock,
                   ),
+                  if (_batteryKnown) ...[
+                    const SizedBox(width: 8),
+                    AbotBatteryChip(
+                      percent: _batteryPercent,
+                      hasSensor: _batterySensor,
+                      charging: _batteryCharging,
+                      milliVolts: _batteryMilliVolts,
+                    ),
+                  ],
                   const Spacer(),
                   if (_connecting)
                     const SizedBox(
@@ -515,6 +534,27 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
   // HELPERS
   // ============================================================
+  /// Ambil data baterai dari pesan hb/status. Firmware lama tanpa "bsrc"
+  /// dianggap tanpa sensor (nilai 100 % di sana hanya nilai bawaan).
+  void _updateBattery(Map<String, dynamic> message) {
+    final percent = _asInt(message['batt']);
+    if (percent == null) return;
+
+    _batteryKnown = true;
+    _batteryPercent = percent;
+    _batteryMilliVolts = _asInt(message['bmv']);
+    _batterySensor = message['bsrc']?.toString() == 'adc';
+    _batteryCharging = _asInt(message['chg']) == 1;
+  }
+
+  int? _asInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.round();
+    if (value is String) return int.tryParse(value);
+    if (value is bool) return value ? 1 : 0;
+    return null;
+  }
+
   String _formatTime(DateTime t) {
     String two(int n) => n.toString().padLeft(2, '0');
 
