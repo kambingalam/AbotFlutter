@@ -7,9 +7,9 @@ import 'package:provider/provider.dart';
 
 import '../config/app_config.dart';
 import '../models/place.dart';
+import '../services/abot_device_state.dart';
 import '../services/abot_mqtt_service.dart';
 import '../services/gps_service.dart';
-import '../services/mock_ble_service.dart';
 import '../services/settings_service.dart';
 import '../services/tile_cache_service.dart';
 import '../services/trip_manager.dart';
@@ -34,7 +34,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final MapController _map = MapController();
 
-  bool _connecting = false;
   bool _followUser = true;
   bool _showOnboarding = false;
   LatLng? _lastFollowed;
@@ -46,13 +45,6 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _mqttBusy = false;
   bool _mqttResponded = false;
   DateTime? _mqttLastResponse;
-
-  // Baterai ABOT dari heartbeat/status firmware (>= 3.53.2).
-  bool _batteryKnown = false;
-  int? _batteryPercent;
-  int? _batteryMilliVolts;
-  bool _batterySensor = false;
-  bool _batteryCharging = false;
 
   @override
   void initState() {
@@ -97,12 +89,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
             case 'hb':
               _mqttStatus = 'Heartbeat ESP32 diterima';
-              _updateBattery(message);
               break;
 
             case 'status':
               _mqttStatus = 'Status ESP32 diterima';
-              _updateBattery(message);
               break;
 
             default:
@@ -195,28 +185,21 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
   // ACTIONS
   // ============================================================
-  Future<void> _connectMock() async {
-    if (_connecting) return;
+  /// Tap chip status: sambungkan ulang ke ABOT lewat MQTT.
+  Future<void> _connectDevice() async {
+    final device = context.read<AbotDeviceState>();
 
-    setState(() => _connecting = true);
-
-    final ble = context.read<MockBleService>();
+    if (device.status == AbotLinkStatus.noToken) {
+      _showSnack('Isi token MQTT ABOT di Pengaturan dulu');
+      _openSettings();
+      return;
+    }
 
     try {
-      if (ble.isConnected) {
-        await ble.disconnect();
-        _showSnack('ABOT terputus');
-      } else {
-        final ok = await ble.connectMock();
-
-        _showSnack(ok ? 'ABOT terhubung (mock)' : 'Gagal');
-      }
-    } catch (error) {
-      _showSnack('Koneksi mock gagal: $error');
-    } finally {
-      if (mounted) {
-        setState(() => _connecting = false);
-      }
+      await device.connect();
+      _showSnack('ABOT terhubung');
+    } catch (_) {
+      _showSnack('Gagal terhubung: ${device.lastError ?? 'tidak diketahui'}');
     }
   }
 
@@ -284,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final manager = context.watch<TripManager>();
-    final ble = context.watch<MockBleService>();
+    final device = context.watch<AbotDeviceState>();
 
     final userPos = _userLatLng(manager);
     final surface = Theme.of(context).colorScheme.surface;
@@ -360,29 +343,30 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Row(
                 children: [
-                  AbotStatusChip(
-                    connected: ble.isConnected,
-                    deviceName: ble.deviceName,
-                    onTap: _connectMock,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: AbotStatusChip(
+                            status: device.status,
+                            sinceLastSeen: device.sinceLastSeen,
+                            offlineSince: device.offlineSince,
+                            busy: device.connectInProgress,
+                            onTap: _connectDevice,
+                          ),
+                        ),
+                        if (device.batteryKnown) ...[
+                          const SizedBox(width: 8),
+                          AbotBatteryChip(
+                            percent: device.batteryPercent,
+                            hasSensor: device.batteryHasSensor,
+                            charging: device.batteryCharging,
+                            milliVolts: device.batteryMilliVolts,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  if (_batteryKnown) ...[
-                    const SizedBox(width: 8),
-                    AbotBatteryChip(
-                      percent: _batteryPercent,
-                      hasSensor: _batterySensor,
-                      charging: _batteryCharging,
-                      milliVolts: _batteryMilliVolts,
-                    ),
-                  ],
-                  const Spacer(),
-                  if (_connecting)
-                    const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                      ),
-                    ),
                   const SizedBox(width: 8),
                   _circleButton(
                     surface: surface,
@@ -534,27 +518,6 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
   // HELPERS
   // ============================================================
-  /// Ambil data baterai dari pesan hb/status. Firmware lama tanpa "bsrc"
-  /// dianggap tanpa sensor (nilai 100 % di sana hanya nilai bawaan).
-  void _updateBattery(Map<String, dynamic> message) {
-    final percent = _asInt(message['batt']);
-    if (percent == null) return;
-
-    _batteryKnown = true;
-    _batteryPercent = percent;
-    _batteryMilliVolts = _asInt(message['bmv']);
-    _batterySensor = message['bsrc']?.toString() == 'adc';
-    _batteryCharging = _asInt(message['chg']) == 1;
-  }
-
-  int? _asInt(dynamic value) {
-    if (value is int) return value;
-    if (value is num) return value.round();
-    if (value is String) return int.tryParse(value);
-    if (value is bool) return value ? 1 : 0;
-    return null;
-  }
-
   String _formatTime(DateTime t) {
     String two(int n) => n.toString().padLeft(2, '0');
 

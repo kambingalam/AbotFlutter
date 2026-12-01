@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import 'screens/splash_screen.dart';
 
+import 'services/abot_device_state.dart';
 import 'services/abot_mqtt_service.dart';
 import 'services/background_service.dart';
 import 'services/ble_diagnostic_service.dart';
@@ -87,6 +88,13 @@ class AbotDriverApp extends StatelessWidget {
             return mqtt;
           },
           dispose: (_, mqtt) => mqtt.dispose(),
+        ),
+
+        // ============================================================
+        // KONDISI PERANGKAT ABOT (satu sumber data untuk semua layar)
+        // ============================================================
+        ChangeNotifierProvider<AbotDeviceState>(
+          create: (context) => AbotDeviceState(context.read<AbotMqttService>()),
         ),
 
         // ============================================================
