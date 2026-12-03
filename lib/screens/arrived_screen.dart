@@ -7,7 +7,7 @@ import '../services/trip_manager.dart';
 import '../theme/app_theme.dart';
 import '../widgets/abot_face.dart';
 import '../widgets/fade_scale_transition.dart';
-import 'home_screen.dart';
+import 'main_shell.dart';
 
 class ArrivedScreen extends StatefulWidget {
   const ArrivedScreen({super.key});
@@ -118,7 +118,7 @@ class _ArrivedScreenState extends State<ArrivedScreen>
     if (!mounted) return;
 
     navigator.pushAndRemoveUntil(
-      FadeScalePageRoute(page: const HomeScreen()),
+      FadeScalePageRoute(page: const MainShell()),
       (route) => false,
     );
   }

@@ -191,7 +191,7 @@ class _NavInstructionCardState extends State<NavInstructionCard>
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             color: cardColor,
-            borderRadius: BorderRadius.circular(AppRadius.lg),
+            borderRadius: BorderRadius.circular(22),
             boxShadow: [
               BoxShadow(
                 color: cardColor.withValues( alpha: 0.30),

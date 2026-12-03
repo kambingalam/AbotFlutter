@@ -12,9 +12,12 @@ import 'package:provider/provider.dart';
 
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../config/map_tiles.dart';
 import '../models/nav_step.dart';
 
 import '../models/trip.dart';
+
+import '../services/abot_device_state.dart';
 
 import '../services/background_service.dart';
 
@@ -27,11 +30,14 @@ import '../services/simulator_service.dart';
 import '../services/tts_service.dart';
 
 import '../services/trip_manager.dart';
-import '../services/tile_cache_service.dart';
 
 import '../theme/app_theme.dart';
 
+import '../widgets/abot_dock.dart';
+
 import '../widgets/animated_marker.dart';
+
+import '../widgets/map_controls.dart';
 
 import '../widgets/debug_overlay.dart';
 
@@ -63,6 +69,59 @@ class _DrivingScreenState extends State<DrivingScreen>
   LatLng? _lastRequestedCameraTarget;
   LatLng? _cameraStart;
   LatLng? _cameraEnd;
+
+  /// Titik yang sedang diikuti kamera (posisi kendaraan, tanpa geser layar).
+  LatLng? _cameraTargetNow;
+
+  /// Geser pusat peta (piksel) agar kendaraan tampil di bagian bawah ruang
+  /// peta yang terlihat, sehingga jalan di depan lebih banyak terlihat.
+  /// Dihitung dari ukuran kartu atas & panel bawah setelah layout.
+  double _lookAheadPx = 0;
+
+  final GlobalKey _mapAreaKey = GlobalKey();
+  final GlobalKey _topOverlayKey = GlobalKey();
+  final GlobalKey _bottomOverlayKey = GlobalKey();
+
+  /// Letak kendaraan di dalam ruang peta terlihat (0 = atas, 1 = bawah).
+  static const double _vehicleScreenFraction = 0.72;
+
+  /// Ukur kartu atas & panel bawah, lalu hitung geser kamera.
+  void _updateLookAhead() {
+    final mapBox = _mapAreaKey.currentContext?.findRenderObject() as RenderBox?;
+    final topBox = _topOverlayKey.currentContext?.findRenderObject() as RenderBox?;
+    final bottomBox =
+        _bottomOverlayKey.currentContext?.findRenderObject() as RenderBox?;
+    if (mapBox == null ||
+        topBox == null ||
+        bottomBox == null ||
+        !mapBox.hasSize ||
+        !topBox.hasSize ||
+        !bottomBox.hasSize) {
+      return;
+    }
+
+    // Tengah peta (bisa bergeser bila ada banner di atas Scaffold).
+    final mapCenterY =
+        mapBox.localToGlobal(Offset(0, mapBox.size.height / 2)).dy;
+    final visibleTop = topBox.localToGlobal(Offset(0, topBox.size.height)).dy;
+    final visibleBottom = bottomBox.localToGlobal(Offset.zero).dy;
+    if (visibleBottom - visibleTop < 80) return;
+
+    final vehicleY =
+        visibleTop + (visibleBottom - visibleTop) * _vehicleScreenFraction;
+    final next = vehicleY - mapCenterY;
+
+    if ((next - _lookAheadPx).abs() < 4) return;
+    _lookAheadPx = next;
+
+    // Terapkan segera walau kendaraan sedang diam.
+    final target = _cameraTargetNow;
+    if (target != null && _mapReady && _followUser) {
+      try {
+        _map.move(target, _map.camera.zoom, offset: Offset(0, _lookAheadPx));
+      } catch (_) {}
+    }
+  }
 
   double? _pendingCameraHeading;
   double? _lastRequestedCameraHeading;
@@ -304,8 +363,8 @@ class _DrivingScreenState extends State<DrivingScreen>
       if (nextTarget == null || nextHeading == null) return;
 
       try {
-        // Mulai dari kamera aktual, bukan dari target animasi lama.
-        _cameraStart = _map.camera.center;
+        // Mulai dari titik yang sedang diikuti (pusat peta sudah digeser).
+        _cameraStart = _cameraTargetNow ?? nextTarget;
         _cameraStartRotation = _normalizeDegrees(_map.camera.rotation);
       } catch (_) {
         _cameraStart = nextTarget;
@@ -340,8 +399,11 @@ class _DrivingScreenState extends State<DrivingScreen>
     );
 
     try {
-      _map.move(center, _map.camera.zoom);
+      // Putar dulu, lalu geser: offset dihitung dalam arah layar yang sudah
+      // diputar sehingga kendaraan tetap di bawah tengah.
       _map.rotate(rotation);
+      _map.move(center, _map.camera.zoom, offset: Offset(0, _lookAheadPx));
+      _cameraTargetNow = center;
     } catch (error) {
       debugPrint('[CAMERA] Animation update failed: $error');
     }
@@ -975,6 +1037,8 @@ class _DrivingScreenState extends State<DrivingScreen>
 
     final settings = context.watch<SettingsService>();
 
+    final device = context.watch<AbotDeviceState>();
+
     final trip = manager.currentTrip;
 
     final pos = manager.lastPosition;
@@ -1068,9 +1132,11 @@ class _DrivingScreenState extends State<DrivingScreen>
 
     _requestCameraFollow(userLatLng, heading);
 
-    final surface = Theme.of(context).colorScheme.surface;
-
     final onSurface = Theme.of(context).colorScheme.onSurface;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateLookAhead();
+    });
 
     // ============================================================
 
@@ -1104,6 +1170,7 @@ class _DrivingScreenState extends State<DrivingScreen>
 
     return Scaffold(
       body: Stack(
+        key: _mapAreaKey,
         children: [
           FlutterMap(
             mapController: _map,
@@ -1129,22 +1196,20 @@ class _DrivingScreenState extends State<DrivingScreen>
             ),
 
             children: [
-              TileLayer(
-                urlTemplate:
-                    'https://tile-a.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.example.abot_drivers',
-                tileProvider: TileCacheService.tileProvider,
-                maxZoom: 19,
-              ),
+              MapTiles.layer(context),
 
               PolylineLayer(
                 polylines: [
                   Polyline(
                     points: _routePoints,
 
-                    strokeWidth: 6,
+                    strokeWidth: 7,
 
-                    color: AppColors.primary,
+                    color: const Color(0xFF2E7CF6),
+
+                    borderStrokeWidth: 2.5,
+
+                    borderColor: const Color(0xFF0D47A1),
                   ),
                 ],
               ),
@@ -1154,17 +1219,13 @@ class _DrivingScreenState extends State<DrivingScreen>
                   Marker(
                     point: LatLng(trip.destinationLat, trip.destinationLon),
 
-                    width: 40,
+                    width: 46,
 
-                    height: 40,
+                    height: 46,
 
-                    child: const Icon(
-                      Icons.location_on,
+                    alignment: Alignment.topCenter,
 
-                      color: AppColors.destination,
-
-                      size: 40,
-                    ),
+                    child: const DestinationPin(),
                   ),
 
                   Marker(
@@ -1200,6 +1261,8 @@ class _DrivingScreenState extends State<DrivingScreen>
                 padding: const EdgeInsets.all(AppSpacing.lg),
 
                 child: Column(
+                  key: _topOverlayKey,
+
                   mainAxisSize: MainAxisSize.min,
 
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1267,6 +1330,7 @@ class _DrivingScreenState extends State<DrivingScreen>
                       mainAxisSize: MainAxisSize.min,
 
                       children: [
+                        if (widget.simulate) ...[
                         _circleButton(
                           context: context,
 
@@ -1277,9 +1341,12 @@ class _DrivingScreenState extends State<DrivingScreen>
                           onTap: () => setState(() => _showDebug = !_showDebug),
 
                           highlight: _showDebug,
+
+                          tooltip: 'Info debug',
                         ),
 
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
+                        ],
 
                         _circleButton(
                           context: context,
@@ -1297,9 +1364,11 @@ class _DrivingScreenState extends State<DrivingScreen>
                           },
 
                           highlight: !tts.enabled,
+
+                          tooltip: tts.enabled ? 'Matikan suara' : 'Nyalakan suara',
                         ),
 
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
 
                         _circleButton(
                           context: context,
@@ -1310,12 +1379,15 @@ class _DrivingScreenState extends State<DrivingScreen>
                             _cameraAnimation.stop();
                             _lastRequestedCameraTarget = null;
                             _lastRequestedCameraHeading = null;
+                            _cameraTargetNow = null;
 
                             setState(() => _followUser = true);
                             _requestCameraFollow(userLatLng, heading);
                           },
 
                           highlight: false,
+
+                          tooltip: 'Kembali ke posisi saya',
                         ),
                       ],
                     ),
@@ -1324,56 +1396,23 @@ class _DrivingScreenState extends State<DrivingScreen>
 
                 const SizedBox(height: 8),
 
-                if (widget.simulate) ...[
-                  _simToolbar(context),
-
-                  const SizedBox(height: 8),
-                ],
-
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-
-                  decoration: BoxDecoration(
-                    color: surface,
-
-                    borderRadius: BorderRadius.circular(AppRadius.lg),
-
-                    boxShadow: AppShadows.floating,
-                  ),
-
-                  child: Row(
-                    children: [
-                      _stat(
-                        settings.formatDistanceShort(remaining),
-
-                        'Sisa',
-
-                        onSurface,
-                      ),
-
-                      const SizedBox(width: AppSpacing.xl),
-
-                      _stat(
-                        '${(etaRemaining / 60).toStringAsFixed(0)} mnt',
-
-                        'Perkiraan',
-
-                        onSurface,
-                      ),
-
-                      const Spacer(),
-
-                      TextButton(
-                        onPressed: _stop,
-
-                        child: const Text(
-                          'Selesai',
-
-                          style: TextStyle(color: AppColors.destination),
-                        ),
-                      ),
+                Column(
+                  key: _bottomOverlayKey,
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.simulate) ...[
+                      _simToolbar(context),
+                      const SizedBox(height: 8),
                     ],
-                  ),
+                    _tripPanel(
+                      context: context,
+                      device: device,
+                      remainingText: settings.formatDistanceShort(remaining),
+                      etaSeconds: etaRemaining,
+                      onSurface: onSurface,
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1396,7 +1435,7 @@ class _DrivingScreenState extends State<DrivingScreen>
       decoration: BoxDecoration(
         color: AppColors.primary,
 
-        borderRadius: BorderRadius.circular(AppRadius.lg),
+        borderRadius: BorderRadius.circular(22),
 
         boxShadow: [
           BoxShadow(
@@ -1478,7 +1517,7 @@ class _DrivingScreenState extends State<DrivingScreen>
       decoration: BoxDecoration(
         color: const Color(0xFF43A047),
 
-        borderRadius: BorderRadius.circular(AppRadius.lg),
+        borderRadius: BorderRadius.circular(22),
 
         boxShadow: [
           BoxShadow(
@@ -1559,7 +1598,7 @@ class _DrivingScreenState extends State<DrivingScreen>
       decoration: BoxDecoration(
         color: Colors.orange.shade700,
 
-        borderRadius: BorderRadius.circular(AppRadius.lg),
+        borderRadius: BorderRadius.circular(22),
 
         boxShadow: AppShadows.card,
       ),
@@ -1686,101 +1725,80 @@ class _DrivingScreenState extends State<DrivingScreen>
   }
 
   Widget _simToolbar(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surface;
+    final scheme = Theme.of(context).colorScheme;
+    const accent = Color(0xFFE65100);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    void togglePlay() {
+      if (_sim.isPlaying) {
+        _sim.pause();
+      } else if (_sim.isPaused) {
+        _sim.resume();
+      } else {
+        final manager = context.read<TripManager>();
+        if (manager.currentTrip != null) {
+          _sim.start(manager.currentTrip!);
+        }
+      }
+      setState(() {});
+    }
 
-      decoration: BoxDecoration(
-        color: surface.withValues( alpha: 0.95),
-
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-
-        boxShadow: AppShadows.floating,
-      ),
-
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.smart_toy, color: Colors.orangeAccent, size: 18),
-
-              const SizedBox(width: 6),
-
-              const Text(
+    return Material(
+      color: scheme.surface.withValues(alpha: 0.96),
+      elevation: 3,
+      shadowColor: Colors.black26,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Text(
                 'SIMULASI',
-
                 style: TextStyle(
-                  color: Colors.orangeAccent,
-
-                  fontWeight: FontWeight.bold,
-
-                  fontSize: 12,
+                  color: accent,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 11,
+                  letterSpacing: 0.4,
                 ),
               ),
-
-              const Spacer(),
-
-              Text(
-                '${_simDistance.toStringAsFixed(0)} m',
-
-                style: const TextStyle(fontSize: 11),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '${_simDistance.toStringAsFixed(0)} m',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const Spacer(),
+            _simButton(
+              icon: Icons.restart_alt,
+              label: 'Ulang',
+              onTap: () {
+                _sim.restart();
+                setState(_resetAnnouncements);
+              },
+            ),
+            _simButton(
+              icon: _sim.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              label: _sim.isPlaying ? 'Jeda' : 'Putar',
+              onTap: togglePlay,
+            ),
+            TextButton(
+              onPressed: _showSpeedPicker,
+              style: TextButton.styleFrom(
+                foregroundColor: accent,
+                minimumSize: const Size(48, 40),
               ),
-            ],
-          ),
-
-          const SizedBox(height: 8),
-
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-
-            children: [
-              _simButton(
-                icon: Icons.restart_alt,
-
-                label: 'Reset',
-
-                onTap: () {
-                  _sim.restart();
-
-                  setState(_resetAnnouncements);
-                },
+              child: Text(
+                '${_sim.speedMultiplier.toStringAsFixed(0)}x',
+                style: const TextStyle(fontWeight: FontWeight.w800),
               ),
-
-              _simButton(
-                icon: _sim.isPlaying ? Icons.pause : Icons.play_arrow,
-
-                label: _sim.isPlaying ? 'Pause' : 'Play',
-
-                onTap: () {
-                  if (_sim.isPlaying) {
-                    _sim.pause();
-                  } else if (_sim.isPaused) {
-                    _sim.resume();
-                  } else {
-                    final manager = context.read<TripManager>();
-
-                    if (manager.currentTrip != null) {
-                      _sim.start(manager.currentTrip!);
-                    }
-                  }
-
-                  setState(() {});
-                },
-              ),
-
-              _simButton(
-                icon: Icons.speed,
-
-                label: '${_sim.speedMultiplier.toStringAsFixed(0)}x',
-
-                onTap: _showSpeedPicker,
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1792,18 +1810,10 @@ class _DrivingScreenState extends State<DrivingScreen>
 
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-
-        children: [
-          Icon(icon, size: 26),
-
-          Text(label, style: const TextStyle(fontSize: 10)),
-        ],
-      ),
+    return IconButton(
+      tooltip: label,
+      onPressed: onTap,
+      icon: Icon(icon, size: 24),
     );
   }
 
@@ -1873,63 +1883,123 @@ class _DrivingScreenState extends State<DrivingScreen>
     required VoidCallback onTap,
 
     bool highlight = false,
+
+    String tooltip = '',
   }) {
-    final surface = Theme.of(context).colorScheme.surface;
-
-    return GestureDetector(
+    return MapSquareButton(
+      icon: icon,
+      tooltip: tooltip,
       onTap: onTap,
-
-      child: Container(
-        width: 44,
-
-        height: 44,
-
-        decoration: BoxDecoration(
-          color: highlight ? AppColors.primary : surface,
-
-          shape: BoxShape.circle,
-
-          boxShadow: AppShadows.card,
-        ),
-
-        child: Icon(
-          icon,
-
-          color: highlight ? Colors.white : AppColors.primary,
-
-          size: 22,
-        ),
-      ),
+      active: highlight,
+      accent: !highlight,
     );
   }
 
-  Widget _stat(String value, String label, Color onSurface) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-
-      children: [
-        Text(
-          value,
-
-          style: TextStyle(
-            fontSize: 20,
-
-            fontWeight: FontWeight.bold,
-
-            color: onSurface,
+  // ============================================================
+  // PANEL BAWAH: ABOT + SISA PERJALANAN + SELESAI
+  // ============================================================
+  Future<void> _confirmStop() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Akhiri perjalanan?'),
+        content: const Text('Navigasi di HP dan layar ABOT akan dihentikan.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Lanjutkan'),
           ),
-        ),
-
-        Text(
-          label,
-
-          style: TextStyle(
-            fontSize: 11,
-
-            color: onSurface.withValues( alpha: 0.7),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.destination,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Akhiri'),
           ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _stop();
+  }
+
+  // ============================================================
+  // PANEL BAWAH (gaya aplikasi navigasi): sisa waktu besar,
+  // jarak & jam tiba di bawahnya, tombol akhiri dan status ABOT.
+  // ============================================================
+  Widget _tripPanel({
+    required BuildContext context,
+    required AbotDeviceState device,
+    required String remainingText,
+    required double etaSeconds,
+    required Color onSurface,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final minutes = (etaSeconds / 60).round();
+    final arrival = DateTime.now().add(Duration(seconds: etaSeconds.round()));
+    final arrivalText =
+        '${arrival.hour.toString().padLeft(2, '0')}.${arrival.minute.toString().padLeft(2, '0')}';
+    final durationText = minutes >= 60
+        ? '${minutes ~/ 60} j ${minutes % 60} mnt'
+        : '${minutes < 1 ? 1 : minutes} mnt';
+
+    return Material(
+      color: scheme.surface,
+      elevation: 6,
+      shadowColor: Colors.black45,
+      borderRadius: BorderRadius.circular(26),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 12, 12, 12),
+        child: Row(
+          children: [
+            IconButton.filledTonal(
+              tooltip: 'Akhiri perjalanan',
+              onPressed: _confirmStop,
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.destination.withValues(alpha: 0.12),
+                foregroundColor: AppColors.destination,
+                minimumSize: const Size(52, 52),
+              ),
+              icon: const Icon(Icons.close_rounded, size: 28),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    durationText,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF1E8E3E),
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$remainingText · tiba $arrivalText',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            GestureDetector(
+              // Tahan lama wajah ABOT untuk membuka info debug.
+              onLongPress: () => setState(() => _showDebug = !_showDebug),
+              child: Tooltip(
+                message: AbotStatusInfo.of(device).title,
+                child: AbotAvatar(device: device, size: 48),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

@@ -49,3 +49,6 @@ app.*.map.json
 
 # Arsip salinan source (jangan di-commit)
 /lib.zip
+
+# Key rahasia untuk --dart-define-from-file (jangan di-commit)
+/dart_defines.json

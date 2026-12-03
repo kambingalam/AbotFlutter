@@ -6,26 +6,29 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../config/app_config.dart';
+import '../config/map_tiles.dart';
 import '../models/place.dart';
+import '../services/abot_check.dart';
 import '../services/abot_conversation_service.dart';
 import '../services/abot_device_state.dart';
 import '../services/abot_mqtt_service.dart';
+import '../services/favorite_places_service.dart';
 import '../services/gps_service.dart';
 import '../services/settings_service.dart';
-import '../services/tile_cache_service.dart';
 import '../services/trip_manager.dart';
 import '../theme/app_theme.dart';
-import '../widgets/abot_battery_chip.dart';
-import '../widgets/abot_condition_card.dart';
-import '../widgets/play_link_dialog.dart';
-import '../widgets/abot_status_chip.dart';
+import '../widgets/abot_dock.dart';
+import '../widgets/abot_panel.dart';
+import '../widgets/home_status_alert.dart';
+import '../widgets/map_controls.dart';
 import '../widgets/onboarding_overlay.dart';
-import '../widgets/search_bar_button.dart';
+import '../widgets/quick_destination_chips.dart';
 import 'conversation_screen.dart';
 import 'preview_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 
+/// Tab Peta: peta bersih, kartu peringatan berprioritas, dan dock ABOT.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -33,257 +36,216 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  static const Duration _pongTimeout = Duration(seconds: 5);
-
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final MapController _map = MapController();
+  final FavoritePlacesService _favorites = FavoritePlacesService();
 
   bool _followUser = true;
   bool _showOnboarding = false;
   LatLng? _lastFollowed;
 
-  StreamSubscription<Map<String, dynamic>>? _mqttSubscription;
-  Timer? _pongTimer;
+  /// Dinaikkan setiap kembali dari pencarian agar chip tujuan dimuat ulang.
+  int _chipsRefresh = 0;
 
-  // Uji ping dari kartu Kondisi ABOT.
-  bool _pinging = false;
-  String? _pingResult;
-  DateTime? _pingSentAt;
+  bool _checking = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadMapStyle();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
 
-      final settingsService = context.read<SettingsService>();
-
-      if (!settingsService.onboardingDone) {
+      if (!context.read<SettingsService>().onboardingDone) {
         setState(() => _showOnboarding = true);
       }
-
-      _listenToMqtt();
     });
   }
 
-  // ============================================================
-  // MQTT (hanya untuk ping; data perangkat ada di AbotDeviceState)
-  // ============================================================
-  void _listenToMqtt() {
-    if (_mqttSubscription != null) return;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Kembali dari pengaturan lokasi/izin HP: coba nyalakan GPS lagi.
+    if (state != AppLifecycleState.resumed || !mounted) return;
 
-    final mqtt = context.read<AbotMqttService>();
-
-    _mqttSubscription = mqtt.messages.listen((message) {
-      if (!mounted) return;
-      if (message['t']?.toString() != 'pong') return;
-
-      final sentAt = _pingSentAt;
-      if (sentAt == null) return;
-
-      final rtt = DateTime.now().difference(sentAt).inMilliseconds;
-
-      _pongTimer?.cancel();
-      setState(() {
-        _pingSentAt = null;
-        _pinging = false;
-        _pingResult = 'PONG $rtt ms · ${_formatTime(DateTime.now())}';
-      });
-    });
-  }
-
-  Future<void> _pingAbot() async {
-    if (_pinging) return;
-
-    final device = context.read<AbotDeviceState>();
-    final mqtt = context.read<AbotMqttService>();
-
-    setState(() {
-      _pinging = true;
-      _pingResult = 'Menyambung ke ABOT...';
-    });
-
-    try {
-      if (!mqtt.isReady) {
-        await device.connect();
-      }
-
-      if (!mounted) return;
-
-      if (!mqtt.isReady) {
-        throw StateError('ABOT belum terautentikasi');
-      }
-
-      _pingSentAt = DateTime.now();
-      mqtt.ping();
-
-      setState(() => _pingResult = 'PING terkirim, menunggu PONG...');
-
-      // Hindari status menggantung jika PONG tidak diterima.
-      _pongTimer?.cancel();
-      _pongTimer = Timer(_pongTimeout, () {
-        if (!mounted || _pingSentAt == null) return;
-
-        setState(() {
-          _pingSentAt = null;
-          _pinging = false;
-          _pingResult = 'Tidak ada PONG (timeout ${_pongTimeout.inSeconds} dtk)';
-        });
-      });
-    } catch (error) {
-      if (!mounted) return;
-
-      final message = error is StateError ? error.message : '$error';
-      setState(() {
-        _pingSentAt = null;
-        _pinging = false;
-        _pingResult = 'Gagal: $message';
-      });
+    final manager = context.read<TripManager>();
+    final status = manager.gpsStatus;
+    if (status == GpsStatus.serviceDisabled ||
+        status == GpsStatus.permissionDenied ||
+        status == GpsStatus.permissionDeniedForever ||
+        status == GpsStatus.error) {
+      unawaited(manager.initGps());
     }
   }
 
-  // ============================================================
-  // AUDIO (volume & musik lewat AbotDeviceState)
-  // ============================================================
-  void _sendToAbot(void Function(AbotDeviceState device) action, String? ok) {
-    final device = context.read<AbotDeviceState>();
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _map.dispose();
+    super.dispose();
+  }
 
-    try {
-      action(device);
-      if (ok != null) _showSnack(ok);
-    } catch (error) {
-      final message = error is StateError ? error.message : '$error';
-      _showSnack('Gagal kirim ke ABOT: $message');
+  // ============================================================
+  // GAYA PETA
+  // ============================================================
+  MapStyle get _mapStyle => MapTiles.preferred.value;
+
+  Future<void> _loadMapStyle() async {
+    await MapTiles.load();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleMapStyle() async {
+    final next = _mapStyle == MapStyle.standard
+        ? MapStyle.humanitarian
+        : MapStyle.standard;
+    await MapTiles.setPreferred(next);
+    if (!mounted) return;
+    setState(() {});
+    _showSnack(MapTiles.label(next));
+  }
+
+  // ============================================================
+  // ABOT
+  // ============================================================
+  Future<void> _checkAbot() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+
+    final result = await runAbotCheck(
+      device: context.read<AbotDeviceState>(),
+      mqtt: context.read<AbotMqttService>(),
+    );
+
+    if (!mounted) return;
+    setState(() => _checking = false);
+    _showSnack(result.message);
+
+    if (result.needsSettings) _openSettings();
+  }
+
+  void _onDockAction() {
+    final status = context.read<AbotDeviceState>().status;
+    if (status == AbotLinkStatus.noToken || status == AbotLinkStatus.authFailed) {
+      _openSettings();
+    } else {
+      _checkAbot();
     }
   }
 
-  void _setVolume(int level) {
-    _sendToAbot((device) => device.setVolume(level), null);
-  }
-
-  Future<void> _playLink() async {
-    final url = await showPlayLinkDialog(context);
-    if (!mounted || url == null) return;
-
-    _sendToAbot((device) => device.playUrl(url), 'Perintah putar terkirim');
-  }
-
-  void _stopMusic() {
-    _sendToAbot((device) => device.stopMusic(), 'Perintah stop terkirim');
+  Future<void> _openAbotPanel() {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.82,
+        minChildSize: 0.4,
+        maxChildSize: 0.95,
+        builder: (_, controller) => AbotPanel(scrollController: controller),
+      ),
+    );
   }
 
   // ============================================================
-  // MAP / GPS
+  // GPS
   // ============================================================
   LatLng _userLatLng(TripManager manager) {
     final pos = manager.lastPosition;
-
-    if (pos != null) {
-      return LatLng(pos.latitude, pos.longitude);
-    }
-
-    return const LatLng(
-      AppConfig.defaultLat,
-      AppConfig.defaultLon,
-    );
+    if (pos != null) return LatLng(pos.latitude, pos.longitude);
+    return const LatLng(AppConfig.defaultLat, AppConfig.defaultLon);
   }
 
   void _moveToUser(LatLng userPos) {
     if (!_followUser) return;
-
     try {
       _map.move(userPos, _map.camera.zoom);
     } catch (_) {
-      // Map belum siap; onMapReady akan menanganinya.
+      // Peta belum siap; onMapReady akan menanganinya.
     }
   }
 
-  // ============================================================
-  // ACTIONS
-  // ============================================================
-  /// Tap chip status: sambungkan ulang ke ABOT lewat MQTT.
-  Future<void> _connectDevice() async {
-    final device = context.read<AbotDeviceState>();
-
-    if (device.status == AbotLinkStatus.noToken) {
-      _showSnack('Isi token MQTT ABOT di Pengaturan dulu');
-      _openSettings();
-      return;
-    }
-
+  void _recenter(LatLng userPos) {
+    setState(() {
+      _followUser = true;
+      _lastFollowed = userPos;
+    });
     try {
-      await device.connect();
-      _showSnack('ABOT terhubung');
-    } catch (_) {
-      _showSnack('Gagal terhubung: ${device.lastError ?? 'tidak diketahui'}');
-    }
+      _map.move(userPos, 15);
+    } catch (_) {}
   }
 
-  void _showSnack(String msg) {
+  // ============================================================
+  // NAVIGASI
+  // ============================================================
+  void _showSnack(String message) {
     if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      );
   }
 
-  Future<void> _openSearch() async {
+  Future<Place?> _pickPlace({bool voice = false, String? title}) async {
     final manager = context.read<TripManager>();
-
-    final result = await Navigator.of(context).push<Place>(
+    final place = await Navigator.of(context).push<Place>(
       MaterialPageRoute(
         builder: (_) => SearchScreen(
           currentPosition: manager.lastPosition,
+          startVoice: voice,
+          title: title,
         ),
       ),
     );
+    if (mounted) setState(() => _chipsRefresh++);
+    return place;
+  }
 
-    if (result == null || !mounted) return;
+  Future<void> _openSearch({bool voice = false}) async {
+    final place = await _pickPlace(voice: voice);
+    if (place == null || !mounted) return;
+    _openPreview(place);
+  }
 
+  void _openPreview(Place place) {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PreviewScreen(destination: result),
-      ),
+      MaterialPageRoute(builder: (_) => PreviewScreen(destination: place)),
     );
+  }
+
+  Future<void> _pickFavorite(FavoriteKind kind) async {
+    final place = await _pickPlace(title: 'Cari alamat ${kind.label}');
+    if (place == null || !mounted) return;
+
+    await _favorites.set(kind, place);
+    if (!mounted) return;
+    setState(() => _chipsRefresh++);
+    _showSnack('${kind.label} disimpan: ${place.shortName ?? place.displayName}');
   }
 
   void _openSettings() {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const SettingsScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const SettingsScreen()),
     );
   }
 
   void _openConversation() {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const ConversationScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const ConversationScreen()),
     );
   }
 
   Future<void> _finishOnboarding() async {
-    final settingsService = context.read<SettingsService>();
-
-    await settingsService.setOnboardingDone(true);
-
+    await context.read<SettingsService>().setOnboardingDone(true);
     if (!mounted) return;
-
     setState(() => _showOnboarding = false);
-  }
-
-  @override
-  void dispose() {
-    _pongTimer?.cancel();
-    _mqttSubscription?.cancel();
-    _map.dispose();
-
-    super.dispose();
   }
 
   // ============================================================
@@ -298,313 +260,308 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     final userPos = _userLatLng(manager);
-    final surface = Theme.of(context).colorScheme.surface;
-    final padding = MediaQuery.of(context).padding;
 
-    // Kamera mengikuti posisi pengguna setiap posisi berubah.
     if (_followUser && _lastFollowed != userPos) {
       _lastFollowed = userPos;
-
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _moveToUser(userPos);
       });
     }
 
+    final issues = buildHomeIssues(
+      abotStatus: device.status,
+      gpsStatus: manager.gpsStatus,
+      gpsError: manager.gpsError,
+      onAbotHelp: () => showAbotPowerHelp(context, onCheck: _checkAbot),
+      onOpenSettings: _openSettings,
+      onEnableLocation: () => manager.gps.openLocationSettings(),
+      onRequestPermission: () => manager.initGps(),
+      onOpenAppSettings: () => manager.gps.openAppSettings(),
+      onRetryGps: () => manager.initGps(),
+    );
+
     return Scaffold(
       body: Stack(
         children: [
-          FlutterMap(
-            mapController: _map,
-            options: MapOptions(
-              initialCenter: userPos,
-              initialZoom: 15,
-              onPositionChanged: (pos, hasGesture) {
-                if (hasGesture && _followUser) {
-                  setState(() => _followUser = false);
-                }
-              },
-              onMapReady: () {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) _moveToUser(userPos);
-                });
-              },
-            ),
-            children: [
-              TileLayer(
-                urlTemplate:
-                    'https://tile-a.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-                // TODO: ganti dengan application ID asli sebelum rilis.
-                userAgentPackageName: 'com.example.abot_drivers',
-                maxZoom: 19,
-                tileProvider: TileCacheService.tileProvider,
-              ),
-              MarkerLayer(
-                markers: [
-                  Marker(
-                    point: userPos,
-                    width: 60,
-                    height: 60,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.my_location,
-                          color: AppColors.primary,
-                          size: 28,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          Positioned.fill(child: _mapLayer(context, userPos)),
 
-          // ======================================================
-          // TOP BAR
-          // ======================================================
+          // ---------------- Atas: sapaan / peringatan + obrolan ----------
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: AbotStatusChip(
-                            status: device.status,
-                            sinceLastSeen: device.sinceLastSeen,
-                            offlineSince: device.offlineSince,
-                            busy: device.connectInProgress,
-                            onTap: _connectDevice,
-                          ),
-                        ),
-                        if (device.batteryKnown) ...[
-                          const SizedBox(width: 8),
-                          AbotBatteryChip(
-                            percent: device.batteryPercent,
-                            hasSensor: device.batteryHasSensor,
-                            charging: device.batteryCharging,
-                            milliVolts: device.batteryMilliVolts,
-                          ),
-                        ],
-                      ],
-                    ),
+                    child: issues.isEmpty
+                        ? Align(
+                            alignment: Alignment.centerLeft,
+                            child: _greeting(context),
+                          )
+                        : HomeStatusAlert(issues: issues),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Badge(
                     isLabelVisible: unreadChat > 0,
                     label: Text(unreadChat > 9 ? '9+' : '$unreadChat'),
-                    child: _circleButton(
-                      surface: surface,
+                    child: _squareButton(
+                      context,
                       icon: Icons.forum_outlined,
+                      tooltip: 'Obrolan dengan ABOT',
                       onTap: _openConversation,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _circleButton(
-                    surface: surface,
-                    icon: Icons.settings,
-                    onTap: _openSettings,
                   ),
                 ],
               ),
             ),
           ),
 
-          // ======================================================
-          // GPS BANNER
-          // ======================================================
-          if (manager.gpsStatus != GpsStatus.ready)
-            Positioned(
-              top: 80 + padding.top,
-              left: AppSpacing.lg,
-              right: AppSpacing.lg,
-              child: _gpsBanner(manager),
-            ),
-
-          // ======================================================
-          // KONDISI ABOT
-          // ======================================================
-          Positioned(
-            left: AppSpacing.lg,
-            right: AppSpacing.lg,
-            bottom: 150 + padding.bottom,
-            child: AbotConditionCard(
-              device: device,
-              onPing: _pingAbot,
-              pinging: _pinging,
-              pingResult: _pingResult,
-              onVolumeChanged: _setVolume,
-              onPlayLink: _playLink,
-              onStopMusic: _stopMusic,
-            ),
-          ),
-
-          // ======================================================
-          // RECENTER BUTTON
-          // ======================================================
-          Positioned(
-            right: AppSpacing.lg,
-            bottom: 85,
-            child: FloatingActionButton.small(
-              backgroundColor: surface,
-              foregroundColor: AppColors.primary,
-              elevation: 2,
-              onPressed: () {
-                setState(() {
-                  _followUser = true;
-                  _lastFollowed = userPos;
-                });
-
-                try {
-                  _map.move(userPos, 15);
-                } catch (_) {}
-              },
-              child: const Icon(Icons.my_location),
+          // ---------------- Bawah: tombol peta + lembar dock --------------
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 14, 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(child: _attribution(context)),
+                      Column(
+                        children: [
+                          _squareButton(
+                            context,
+                            icon: _mapStyle == MapStyle.standard
+                                ? Icons.layers_outlined
+                                : Icons.layers,
+                            tooltip: 'Ganti gaya peta',
+                            onTap: _toggleMapStyle,
+                          ),
+                          const SizedBox(height: 10),
+                          _squareButton(
+                            context,
+                            icon: _followUser
+                                ? Icons.my_location
+                                : Icons.location_searching,
+                            tooltip: 'Kembali ke posisi saya',
+                            highlight: true,
+                            onTap: () => _recenter(userPos),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                _bottomSheet(context, device),
+              ],
             ),
           ),
 
-          // ======================================================
-          // SEARCH BAR
-          // ======================================================
-          Positioned(
-            left: AppSpacing.lg,
-            right: AppSpacing.lg,
-            bottom: AppSpacing.lg + padding.bottom,
-            child: SearchBarButton(onTap: _openSearch),
-          ),
-
-          // ======================================================
-          // ONBOARDING
-          // ======================================================
           if (_showOnboarding)
             Positioned.fill(
-              child: OnboardingOverlay(
-                onFinished: _finishOnboarding,
-              ),
+              child: OnboardingOverlay(onFinished: _finishOnboarding),
             ),
         ],
       ),
     );
   }
 
-  // ============================================================
-  // HELPERS
-  // ============================================================
-  String _formatTime(DateTime t) {
-    String two(int n) => n.toString().padLeft(2, '0');
+  Widget _mapLayer(BuildContext context, LatLng userPos) {
+    final brightness = Theme.of(context).brightness;
 
-    return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
-  }
-
-  Widget _gpsBanner(TripManager manager) {
-    final status = manager.gpsStatus;
-
-    String message;
-    IconData icon;
-    Color color;
-
-    switch (status) {
-      case GpsStatus.ready:
-        return const SizedBox.shrink();
-
-      case GpsStatus.permissionDenied:
-        message = 'Izin lokasi ditolak';
-        icon = Icons.location_disabled;
-        color = Colors.orange.shade700;
-        break;
-
-      case GpsStatus.permissionDeniedForever:
-        message = 'Izin lokasi ditolak permanen — buka Pengaturan';
-        icon = Icons.location_disabled;
-        color = Colors.red.shade700;
-        break;
-
-      case GpsStatus.serviceDisabled:
-        message = 'Layanan lokasi HP dimatikan';
-        icon = Icons.gps_off;
-        color = Colors.orange.shade700;
-        break;
-
-      case GpsStatus.error:
-        final err = manager.gpsError;
-        message = err.isEmpty ? 'GPS error' : 'GPS: $err';
-        icon = Icons.error_outline;
-        color = Colors.red.shade700;
-        break;
-
-      case GpsStatus.initializing:
-        message = 'Menyalakan GPS...';
-        icon = Icons.gps_not_fixed;
-        color = Colors.blueGrey;
-        break;
-
-      default:
-        message = 'Menunggu sinyal GPS...';
-        icon = Icons.gps_not_fixed;
-        color = Colors.grey.shade700;
-    }
-
-    return Material(
-      color: Colors.transparent,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
-        ),
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          boxShadow: AppShadows.card,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: Colors.white, size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+    return FlutterMap(
+      mapController: _map,
+      options: MapOptions(
+        initialCenter: userPos,
+        initialZoom: 15,
+        backgroundColor: MapTiles.background(brightness),
+        onPositionChanged: (pos, hasGesture) {
+          if (hasGesture && _followUser) {
+            setState(() => _followUser = false);
+          }
+        },
+        onMapReady: () {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _moveToUser(userPos);
+          });
+        },
+      ),
+      children: [
+        MapTiles.layer(context, style: _mapStyle),
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: userPos,
+              width: 64,
+              height: 64,
+              child: const UserLocationDot(),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  Widget _bottomSheet(BuildContext context, AbotDeviceState device) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.14),
+            blurRadius: 22,
+            offset: const Offset(0, -6),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 5,
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: scheme.outlineVariant,
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+          ),
+          AbotDock(
+            device: device,
+            checking: _checking,
+            onOpen: _openAbotPanel,
+            onAction: _onDockAction,
+          ),
+          const SizedBox(height: 12),
+          _searchField(context),
+          const SizedBox(height: 10),
+          QuickDestinationChips(
+            refreshToken: _chipsRefresh,
+            onSelected: _openPreview,
+            onPickFavorite: _pickFavorite,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchField(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => _openSearch(),
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            children: [
+              const SizedBox(width: 16),
+              Icon(Icons.search, color: scheme.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Mau ke mana hari ini?',
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(7),
+                child: IconButton.filled(
+                  tooltip: 'Cari dengan suara',
+                  onPressed: () => _openSearch(voice: true),
+                  style: IconButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(Icons.mic),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _circleButton({
-    required Color surface,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: surface,
-          shape: BoxShape.circle,
-          boxShadow: AppShadows.card,
-        ),
-        child: Icon(
-          icon,
-          color: AppColors.primary,
-          size: 22,
+  Widget _greeting(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hour = DateTime.now().hour;
+    final String greeting;
+    if (hour < 11) {
+      greeting = 'Selamat pagi';
+    } else if (hour < 15) {
+      greeting = 'Selamat siang';
+    } else if (hour < 18) {
+      greeting = 'Selamat sore';
+    } else {
+      greeting = 'Selamat malam';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: AppShadows.card,
+      ),
+      child: Text(
+        greeting,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          color: scheme.onSurface,
         ),
       ),
+    );
+  }
+
+  Widget _attribution(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: scheme.surface.withValues(alpha: 0.75),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          MapTiles.attribution(_mapStyle),
+          style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+
+  Widget _squareButton(
+    BuildContext context, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    bool highlight = false,
+  }) {
+    return MapSquareButton(
+      icon: icon,
+      tooltip: tooltip,
+      onTap: onTap,
+      accent: highlight,
     );
   }
 }

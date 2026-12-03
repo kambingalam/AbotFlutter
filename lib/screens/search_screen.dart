@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../config/app_config.dart';
+import '../services/favorite_places_service.dart';
 import '../models/place.dart';
 import '../services/history_service.dart';
 import '../services/search_service.dart';
@@ -15,7 +17,18 @@ import '../widgets/voice_search_button.dart';
 class SearchScreen extends StatefulWidget {
   final Position? currentPosition;
 
-  const SearchScreen({super.key, this.currentPosition});
+  /// Langsung mulai pencarian suara saat layar dibuka (tombol mic beranda).
+  final bool startVoice;
+
+  /// Judul kecil di atas, mis. "Pilih alamat Rumah".
+  final String? title;
+
+  const SearchScreen({
+    super.key,
+    this.currentPosition,
+    this.startVoice = false,
+    this.title,
+  });
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -38,6 +51,11 @@ class _SearchScreenState extends State<SearchScreen> {
 
   String _lastQuery = '';
 
+  /// Posisi terakhir yang diketahui HP, dipakai bila GPS belum dapat fix.
+  Position? _lastKnownPosition;
+
+  Map<FavoriteKind, Place?> _favorites = const {};
+
   @override
   void initState() {
     super.initState();
@@ -46,6 +64,23 @@ class _SearchScreenState extends State<SearchScreen> {
 
     _loadHistory();
     _initVoice();
+    _loadLastKnownPosition();
+    _loadFavorites();
+  }
+
+  Future<void> _loadFavorites() async {
+    final favorites = await FavoritePlacesService().getAll();
+    if (mounted && !_disposed) setState(() => _favorites = favorites);
+  }
+
+  Future<void> _loadLastKnownPosition() async {
+    if (widget.currentPosition != null) return;
+    try {
+      final position = await Geolocator.getLastKnownPosition();
+      if (mounted && !_disposed) setState(() => _lastKnownPosition = position);
+    } catch (_) {
+      // Izin/layanan lokasi mati: SearchService memakai titik tengah Medan.
+    }
   }
 
   // ============================================================
@@ -104,6 +139,10 @@ class _SearchScreenState extends State<SearchScreen> {
     final available = await _voice.init();
 
     debugPrint('[SEARCH] voice initialized: $available');
+
+    if (available && widget.startVoice && mounted && !_disposed) {
+      await _toggleVoice();
+    }
   }
 
   // ============================================================
@@ -200,8 +239,8 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       final results = await _search.search(
         query,
-        nearLat: widget.currentPosition?.latitude,
-        nearLon: widget.currentPosition?.longitude,
+        nearLat: (widget.currentPosition ?? _lastKnownPosition)?.latitude,
+        nearLon: (widget.currentPosition ?? _lastKnownPosition)?.longitude,
       );
 
       if (!mounted) return;
@@ -247,38 +286,51 @@ class _SearchScreenState extends State<SearchScreen> {
     await _loadHistory();
   }
 
+  /// Ikon menurut nama tempat. Tipe Photon ("house" dsb.) tidak dipakai
+  /// karena banyak tempat umum ditandai "house".
+  static const List<(List<String>, IconData)> _iconRules = [
+    (['masjid', 'mushola', 'musholla', 'surau'], Icons.mosque),
+    (['gereja', 'church'], Icons.church),
+    (['spbu', 'pertamina', 'shell', 'pom bensin'], Icons.local_gas_station),
+    (['rumah sakit', 'rs ', 'klinik', 'puskesmas', 'hospital'], Icons.local_hospital),
+    (['apotek', 'apotik', 'kimia farma'], Icons.local_pharmacy),
+    (['atm'], Icons.atm),
+    (['bank'], Icons.account_balance),
+    (['bengkel', 'tambal ban', 'service'], Icons.build),
+    (['indomaret', 'alfamart', 'minimarket', 'toko'], Icons.storefront),
+    (['mall', 'plaza', 'pasar'], Icons.shopping_bag),
+    (['rumah makan', 'restoran', 'resto', 'warung', 'cafe', 'kafe', 'kopi', 'bakso', 'mie'], Icons.restaurant),
+    (['hotel', 'penginapan', 'wisma'], Icons.hotel),
+    (['sekolah', 'sd ', 'smp', 'sma', 'smk', 'universitas', 'politeknik', 'kampus', 'institut'], Icons.school),
+    (['stasiun', 'terminal', 'bandara', 'halte'], Icons.directions_transit),
+    (['kantor', 'office'], Icons.work),
+    (['taman', 'lapangan', 'park'], Icons.park),
+  ];
+
   IconData _iconFor(Place place) {
-    final name = place.shortName?.toLowerCase() ?? '';
+    final name = ' ${(place.shortName ?? place.displayName).toLowerCase()} ';
 
-    if (name.contains('jalan') || name.contains('jl')) {
+    for (final (keywords, icon) in _iconRules) {
+      if (keywords.any(name.contains)) return icon;
+    }
+
+    if (name.contains(' jalan ') || name.contains(' jl') || place.type == 'street') {
       return Icons.add_road;
     }
-
-    if (name.contains('rumah') || name.contains('home')) {
-      return Icons.home;
-    }
-
-    if (name.contains('kantor') || name.contains('office')) {
-      return Icons.work;
-    }
-
-    if (name.contains('mall') || name.contains('plaza')) {
-      return Icons.shopping_bag;
-    }
-
-    if (place.type == 'house' || place.type == 'building') {
-      return Icons.home;
-    }
-
-    if (place.type == 'street') {
-      return Icons.add_road;
-    }
-
-    if (place.type == 'city') {
+    if (place.type == 'city' || place.type == 'district') {
       return Icons.location_city;
     }
-
     return Icons.location_on;
+  }
+
+  /// Alamat tanpa mengulang nama tempat di depannya.
+  String _subtitleFor(Place place) {
+    final full = place.address ?? place.displayName;
+    final name = place.shortName;
+    if (name == null || name.isEmpty) return full;
+
+    final prefix = '$name, ';
+    return full.startsWith(prefix) ? full.substring(prefix.length) : full;
   }
 
   // ============================================================
@@ -315,16 +367,21 @@ class _SearchScreenState extends State<SearchScreen> {
                   Expanded(
                     child: TextField(
                       controller: _controller,
-                      autofocus: false,
-                      style: TextStyle(color: onSurface),
+                      autofocus: !widget.startVoice,
+                      textInputAction: TextInputAction.search,
+                      style: TextStyle(color: onSurface, fontSize: 16),
                       decoration: InputDecoration(
+                        filled: true,
+                        fillColor: colorScheme.surfaceContainerHigh,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 16),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide.none,
+                        ),
                         hintText: _listening
                             ? 'Mendengarkan...'
-                            : 'Telusuri di sini',
-                        prefixIcon: Icon(
-                          Icons.search,
-                          color: onSurface.withValues( alpha: 0.6),
-                        ),
+                            : (widget.title ?? 'Telusuri di sini'),
+                        prefixIcon: Icon(Icons.search, color: colorScheme.primary),
                         suffixIcon: _controller.text.isNotEmpty
                             ? IconButton(
                                 icon: Icon(Icons.close, color: onSurface),
@@ -357,7 +414,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   ? SearchEmptyState(
                       onRetry: () => _doSearch(_controller.text.trim()),
                     )
-                  : _buildHistory(onSurface),
+                  : _buildIdle(onSurface),
             ),
           ],
         ),
@@ -371,6 +428,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildResults(Color onSurface) {
     return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 16),
       itemCount: _results.length,
       itemBuilder: (_, index) {
         final place = _results[index];
@@ -378,118 +436,180 @@ class _SearchScreenState extends State<SearchScreen> {
         return _StaggeredFadeIn(
           key: ValueKey('${place.displayName}_${place.shortName}'),
           index: index,
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: onSurface.withValues( alpha: 0.1),
-              child: Icon(_iconFor(place), color: AppColors.primary),
-            ),
-            title: Text(
-              place.shortName ?? place.displayName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.w600, color: onSurface),
-            ),
-            subtitle: Text(
-              place.displayName,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: onSurface.withValues( alpha: 0.7),
-              ),
-            ),
-            onTap: () => _selectPlace(place),
-          ),
+          child: _placeTile(place, _iconFor(place), place.distanceLabel),
         );
       },
     );
   }
 
   // ============================================================
-  // SEARCH HISTORY
+  // SAAT KOLOM CARI KOSONG: kategori sekitar, favorit, riwayat
   // ============================================================
 
-  Widget _buildHistory(Color onSurface) {
-    if (_historyList.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.history,
-              size: 64,
-              color: onSurface.withValues( alpha: 0.4),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Belum ada riwayat',
-              style: TextStyle(color: onSurface.withValues( alpha: 0.6)),
-            ),
-          ],
-        ),
-      );
-    }
+  static const List<({IconData icon, String label, String query})> _categories = [
+    (icon: Icons.local_gas_station, label: 'SPBU', query: 'SPBU'),
+    (icon: Icons.mosque, label: 'Masjid', query: 'Masjid'),
+    (icon: Icons.build, label: 'Bengkel', query: 'Bengkel'),
+    (icon: Icons.atm, label: 'ATM', query: 'ATM'),
+    (icon: Icons.local_hospital, label: 'Rumah sakit', query: 'Rumah sakit'),
+    (icon: Icons.local_pharmacy, label: 'Apotek', query: 'Apotek'),
+    (icon: Icons.storefront, label: 'Minimarket', query: 'Indomaret'),
+    (icon: Icons.restaurant, label: 'Rumah makan', query: 'Rumah makan'),
+  ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  /// Titik acuan jarak: GPS saat ini, posisi terakhir, atau tengah Medan.
+  ({double lat, double lon}) get _origin {
+    final position = widget.currentPosition ?? _lastKnownPosition;
+    return (
+      lat: position?.latitude ?? AppConfig.defaultLat,
+      lon: position?.longitude ?? AppConfig.defaultLon,
+    );
+  }
+
+  String? _distanceFromOrigin(Place place) {
+    final origin = _origin;
+    return place
+        .withDistance(SearchService.distanceKm(origin.lat, origin.lon, place.lat, place.lon))
+        .distanceLabel;
+  }
+
+  void _searchCategory(String query) {
+    _controller.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
+    FocusScope.of(context).unfocus();
+  }
+
+  Widget _buildIdle(Color onSurface) {
+    final scheme = Theme.of(context).colorScheme;
+    final favorites = <(FavoriteKind, Place)>[
+      for (final kind in FavoriteKind.values)
+        if (_favorites[kind] case final place?) (kind, place),
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 16),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.sm,
-            AppSpacing.lg,
-            AppSpacing.sm,
+        _sectionTitle('Cari di sekitar', onSurface),
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            scrollDirection: Axis.horizontal,
+            itemCount: _categories.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, index) {
+              final category = _categories[index];
+              return ActionChip(
+                avatar: Icon(category.icon, size: 18, color: scheme.primary),
+                label: Text(category.label),
+                labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                side: BorderSide(color: scheme.outlineVariant, width: 1.5),
+                onPressed: () => _searchCategory(category.query),
+              );
+            },
           ),
+        ),
+        if (favorites.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _sectionTitle('Tersimpan', onSurface),
+          for (final (kind, place) in favorites)
+            _placeTile(
+              place,
+              kind == FavoriteKind.home ? Icons.home : Icons.work,
+              _distanceFromOrigin(place),
+              title: kind.label,
+            ),
+        ],
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.sm, 0),
           child: Row(
             children: [
               Text(
                 'Terbaru',
                 style: TextStyle(
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                   fontSize: 16,
                   color: onSurface,
                 ),
               ),
               const Spacer(),
-              TextButton(onPressed: _clearHistory, child: const Text('Hapus')),
+              if (_historyList.isNotEmpty)
+                TextButton(onPressed: _clearHistory, child: const Text('Hapus')),
             ],
           ),
         ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _historyList.length,
-            itemBuilder: (_, index) {
-              final place = _historyList[index];
-
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: onSurface.withValues( alpha: 0.1),
-                  child: const Icon(Icons.history, color: AppColors.primary),
-                ),
-                title: Text(
-                  place.shortName ?? place.displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: onSurface,
-                  ),
-                ),
-                subtitle: Text(
-                  place.displayName,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: onSurface.withValues( alpha: 0.7),
-                  ),
-                ),
-                onTap: () => _selectPlace(place),
-              );
-            },
-          ),
-        ),
+        if (_historyList.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 8, AppSpacing.lg, 0),
+            child: Text(
+              'Belum ada riwayat. Ketik nama tempat atau pilih kategori di atas.',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          )
+        else
+          for (final place in _historyList)
+            _placeTile(place, Icons.history, _distanceFromOrigin(place)),
       ],
+    );
+  }
+
+  Widget _sectionTitle(String title, Color onSurface) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 8, AppSpacing.lg, 8),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          fontSize: 16,
+          color: onSurface,
+        ),
+      ),
+    );
+  }
+
+  Widget _placeTile(Place place, IconData icon, String? distance, {String? title}) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      leading: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Icon(icon, color: scheme.primary),
+      ),
+      title: Text(
+        title ?? place.shortName ?? place.displayName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontWeight: FontWeight.w700, color: scheme.onSurface),
+      ),
+      subtitle: Text(
+        _subtitleFor(place),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+      ),
+      trailing: distance == null
+          ? null
+          : Text(
+              distance,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+      onTap: () => _selectPlace(place),
     );
   }
 

@@ -7,7 +7,7 @@ import '../services/trip_manager.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/abot_face.dart';
-import 'home_screen.dart';
+import 'main_shell.dart';
 
 enum _GpsState { loading, ready, failed }
 
@@ -111,7 +111,7 @@ class _SplashScreenState extends State<SplashScreen>
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 400),
-        pageBuilder: (_, __, ___) => const HomeScreen(),
+        pageBuilder: (_, __, ___) => const MainShell(),
         transitionsBuilder: (_, animation, __, child) {
           return FadeTransition(opacity: animation, child: child);
         },

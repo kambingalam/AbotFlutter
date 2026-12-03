@@ -40,7 +40,7 @@ jobs:
       - name: flutter build apk --release
         run: |
           set -o pipefail
-          flutter build apk --release 2>&1 | tee build.log
+          flutter build apk --release --dart-define=MAPTILER_KEY="${{ secrets.MAPTILER_KEY }}" 2>&1 | tee build.log
 
       # Log Actions hanya bisa dibaca setelah login; ringkasan error ditulis sebagai
       # anotasi agar terlihat langsung di halaman run (dan lewat API publik).

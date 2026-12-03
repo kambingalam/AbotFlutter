@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../models/trip.dart';
 import '../services/haptic_service.dart';
-import '../theme/app_theme.dart';
 
 class TripRouteCard extends StatefulWidget {
   final Trip trip;
@@ -65,7 +64,6 @@ class _TripRouteCardState extends State<TripRouteCard>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final surface = cs.surface;
     final onSurface = cs.onSurface;
     final primary = cs.primary;
 
@@ -80,16 +78,16 @@ class _TripRouteCardState extends State<TripRouteCard>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,
-          margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: widget.selected ? primary.withValues( alpha: 0.12) : surface,
-            borderRadius: BorderRadius.circular(AppRadius.md),
+            color: widget.selected
+                ? primary.withValues(alpha: 0.10)
+                : cs.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: widget.selected
-                  ? primary
-                  : onSurface.withValues( alpha: 0.15),
-              width: widget.selected ? 2 : 1,
+              color: widget.selected ? primary : Colors.transparent,
+              width: 2,
             ),
             boxShadow: widget.selected
                 ? [
@@ -135,37 +133,14 @@ class _TripRouteCardState extends State<TripRouteCard>
                             color: widget.selected ? primary : onSurface,
                           ),
                         ),
-                        if (widget.selected) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: primary.withValues( alpha: 0.15),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              'DIPILIH',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                                color: primary,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${widget.trip.distanceKm.toStringAsFixed(1)} km · '
-                      '${widget.trip.durationMin.toStringAsFixed(0)} menit',
+                      '${widget.trip.distanceKm.toStringAsFixed(1)} km',
                       style: TextStyle(
-                        fontSize: 12,
-                        color: onSurface.withValues( alpha: 0.7),
+                        fontSize: 13,
+                        color: onSurface.withValues(alpha: 0.7),
                       ),
                     ),
                     if (widget.trip.viaRoads.isNotEmpty) ...[
@@ -182,6 +157,28 @@ class _TripRouteCardState extends State<TripRouteCard>
                     ],
                   ],
                 ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    widget.trip.durationMin.toStringAsFixed(0),
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: widget.selected ? primary : onSurface,
+                      height: 1.0,
+                    ),
+                  ),
+                  Text(
+                    'menit',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

@@ -2,18 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
-import '../services/tile_cache_service.dart';
+import '../config/map_tiles.dart';
 import '../widgets/battery_optimization_dialog.dart';
 import '../widgets/fade_scale_transition.dart';
 import '../models/place.dart';
 import '../models/trip.dart';
 import '../services/haptic_service.dart';
+import '../services/abot_device_state.dart';
 import '../services/osrm_service.dart';
 import '../services/tts_service.dart';
 import '../services/trip_manager.dart';
 import '../theme/app_theme.dart';
 import '../widgets/animated_bottom_sheet.dart';
-import '../widgets/primary_button.dart';
+import '../widgets/abot_dock.dart';
+import '../widgets/map_controls.dart';
 import '../widgets/trip_route_card.dart';
 import 'driving_screen.dart';
 
@@ -126,8 +128,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
           CameraFit.bounds(
             bounds: bounds,
             padding: const EdgeInsets.only(
-              top: 80,
-              bottom: 480, // biar tidak ketutup bottom sheet
+              top: 150, // tombol kembali & label di atas
+              bottom: 470, // biar tidak ketutup lembar bawah
               left: 40,
               right: 40,
             ),
@@ -172,172 +174,143 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
+  Future<void> _goBack() async {
+    await HapticService.tap();
+    if (!mounted) return;
+    Navigator.pop(context);
+  }
+
+  bool get _canStart => !_loading && _error == null && _trips.isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surface;
-    final onSurface = Theme.of(context).colorScheme.onSurface;
-    final primary = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
+    final device = context.watch<AbotDeviceState>();
+    final destinationName =
+        widget.destination.shortName ?? widget.destination.displayName;
+    final destinationPoint = LatLng(widget.destination.lat, widget.destination.lon);
+    final selectedTrip = _trips.isEmpty ? null : _trips[_selectedIndex];
 
     return Scaffold(
       body: Stack(
         children: [
-          // PETA
+          // ---------------- Peta ----------------
           FlutterMap(
             mapController: _map,
             options: MapOptions(
-              initialCenter: LatLng(
-                widget.destination.lat,
-                widget.destination.lon,
-              ),
+              initialCenter: destinationPoint,
               initialZoom: 13,
+              backgroundColor: MapTiles.background(Theme.of(context).brightness),
             ),
             children: [
-              TileLayer(
-                urlTemplate:
-                    'https://tile-a.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.example.abot_drivers',
-                maxZoom: 19,
-                tileProvider: TileCacheService.tileProvider,
-              ),
+              MapTiles.layer(context),
 
-              // Rute alternatif (tidak terpilih = abu-abu)
+              // Rute alternatif (abu-abu, bisa dipilih dari daftar).
               if (_trips.isNotEmpty)
                 PolylineLayer(
                   polylines: [
                     for (var i = 0; i < _trips.length; i++)
                       if (i != _selectedIndex)
                         Polyline(
-                          points: _trips[i].coords
-                              .map((c) => LatLng(c[1], c[0]))
-                              .toList(),
-                          strokeWidth: 4,
-                          color: onSurface.withValues( alpha: 0.3),
+                          points: _routePoints(_trips[i]),
+                          strokeWidth: 5,
+                          color: scheme.outline.withValues(alpha: 0.75),
+                          borderStrokeWidth: 1.5,
+                          borderColor: scheme.surface.withValues(alpha: 0.8),
                         ),
                   ],
                 ),
 
-              // Rute terpilih
-              if (_trips.isNotEmpty)
+              // Rute terpilih (biru tebal berbingkai).
+              if (selectedTrip != null)
                 PolylineLayer(
                   polylines: [
                     Polyline(
-                      points: _trips[_selectedIndex].coords
-                          .map((c) => LatLng(c[1], c[0]))
-                          .toList(),
+                      points: _routePoints(selectedTrip),
                       strokeWidth: 7,
-                      color: primary,
+                      color: const Color(0xFF2E7CF6),
+                      borderStrokeWidth: 2.5,
+                      borderColor: const Color(0xFF0D47A1),
                     ),
                   ],
                 ),
 
               MarkerLayer(
                 markers: [
+                  if (selectedTrip != null && selectedTrip.coords.isNotEmpty)
+                    Marker(
+                      point: LatLng(
+                        selectedTrip.coords.first[1],
+                        selectedTrip.coords.first[0],
+                      ),
+                      width: 44,
+                      height: 44,
+                      child: const UserLocationDot(size: 44),
+                    ),
                   Marker(
-                    point: LatLng(
-                      widget.destination.lat,
-                      widget.destination.lon,
-                    ),
-                    width: 44,
-                    height: 44,
-                    child: const Icon(
-                      Icons.location_on,
-                      color: AppColors.destination,
-                      size: 44,
-                    ),
+                    point: destinationPoint,
+                    width: 46,
+                    height: 46,
+                    alignment: Alignment.topCenter,
+                    child: const DestinationPin(),
                   ),
                 ],
               ),
             ],
           ),
 
-          // Back button
+          // ---------------- Atas: kembali ----------------
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: surface,
-                  shape: BoxShape.circle,
-                  boxShadow: AppShadows.card,
-                ),
-                child: IconButton(
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: () async {
-                    await HapticService.tap();
-                    if (!context.mounted) return;
-                    Navigator.pop(context);
-                  },
-                ),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: Row(
+                children: [
+                  MapSquareButton(
+                    icon: Icons.arrow_back,
+                    tooltip: 'Kembali',
+                    onTap: _goBack,
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: scheme.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: AppShadows.card,
+                    ),
+                    child: Text(
+                      'Pilih rute',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
 
-          // Bottom sheet animated
+          // ---------------- Lembar bawah ----------------
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             child: AnimatedBottomSheet(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Tujuan
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.location_on,
-                        color: AppColors.destination,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          widget.destination.shortName ??
-                              widget.destination.displayName,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: AppSpacing.lg),
-
-                  // List rute
+                  _destinationHeader(context, destinationName),
+                  const SizedBox(height: 12),
                   if (_loading)
                     Column(
-                      children: List.generate(3, (i) => _RouteCardSkeleton()),
+                      children: List.generate(3, (_) => _RouteCardSkeleton()),
                     )
                   else if (_error != null)
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      decoration: BoxDecoration(
-                        color: Colors.red.shade50,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.error_outline,
-                            color: AppColors.destination,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _error!,
-                              style: const TextStyle(
-                                color: AppColors.destination,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
+                    _errorBox(context)
                   else
                     ...List.generate(
                       _trips.length,
@@ -347,38 +320,160 @@ class _PreviewScreenState extends State<PreviewScreen> {
                         onTap: () => _selectRoute(i),
                       ),
                     ),
-
-                  const SizedBox(height: AppSpacing.lg),
-
-                  // Tombol Mulai Trip
-                  PrimaryButton(
-                    label: 'Mulai Trip',
-                    icon: Icons.navigation,
-                    onPressed: _loading || _error != null || _trips.isEmpty
-                        ? null
-                        : () => _start(simulate: false),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-
-                  // Tombol Simulasi
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _loading || _error != null || _trips.isEmpty
-                          ? null
-                          : () => _start(simulate: true),
-                      icon: const Icon(Icons.smart_toy, size: 20),
-                      label: const Text('Simulasi Perjalanan'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        foregroundColor: Colors.orange.shade800,
-                        side: BorderSide(color: Colors.orange.shade800),
+                  const SizedBox(height: 6),
+                  _abotRouteStatus(context, device),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _canStart ? () => _start(simulate: false) : null,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(56),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
+                    icon: const Icon(Icons.navigation_rounded),
+                    label: Text(
+                      selectedTrip == null
+                          ? 'Mulai Trip'
+                          : 'Mulai · ${selectedTrip.durationMin.toStringAsFixed(0)} mnt',
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TextButton.icon(
+                    onPressed: _canStart ? () => _start(simulate: true) : null,
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.orange.shade800,
+                    ),
+                    icon: const Icon(Icons.play_circle_outline, size: 20),
+                    label: const Text('Coba dengan simulasi'),
                   ),
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<LatLng> _routePoints(Trip trip) {
+    return trip.coords.map((c) => LatLng(c[1], c[0])).toList();
+  }
+
+  Widget _destinationHeader(BuildContext context, String name) {
+    final scheme = Theme.of(context).colorScheme;
+    var address = widget.destination.address ?? widget.destination.displayName;
+    if (address.startsWith('$name, ')) {
+      address = address.substring(name.length + 2);
+    }
+    final showAddress = address.isNotEmpty && address != name;
+
+    return Row(
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: AppColors.destination.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(Icons.flag_rounded, color: AppColors.destination),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.onSurface,
+                ),
+              ),
+              if (showAddress)
+                Text(
+                  address,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _errorBox(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, color: scheme.onErrorContainer),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _error!,
+              style: TextStyle(
+                color: scheme.onErrorContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _loadRoutes,
+            child: const Text('Coba lagi'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Satu baris yang memberi tahu apakah rute akan tampil di ABOT.
+  Widget _abotRouteStatus(BuildContext context, AbotDeviceState device) {
+    final scheme = Theme.of(context).colorScheme;
+    final ready = device.isOnline;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          AbotAvatar(device: device, size: 36),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              ready
+                  ? 'Rute akan tampil di layar ABOT'
+                  : 'ABOT belum tersambung — navigasi tetap jalan di HP',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+          Icon(
+            ready ? Icons.check_circle : Icons.info_outline,
+            size: 20,
+            color: ready ? AppColors.success : scheme.onSurfaceVariant,
           ),
         ],
       ),
