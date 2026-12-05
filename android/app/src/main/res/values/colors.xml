@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Warna brand ABOT; harus sama dengan AppColors.splash di lib/theme/app_theme.dart -->
+    <color name="splash_background">#1565C0</color>
+    <color name="ic_launcher_background">#1565C0</color>
+</resources>

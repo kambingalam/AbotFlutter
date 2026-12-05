@@ -12,6 +12,9 @@ class AppColors {
   static const Color textPrimary = Color(0xFF212121);
   static const Color textSecondary = Color(0xFF757575);
   static const Color divider = Color(0xFFE0E0E0);
+
+  /// Biru splash; harus sama dengan @color/splash_background di Android.
+  static const Color splash = Color(0xFF1565C0);
 }
 
 class AppSpacing {

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../services/trip_manager.dart';
@@ -11,6 +13,14 @@ import 'main_shell.dart';
 
 enum _GpsState { loading, ready, failed }
 
+/// Ukuran wajah ABOT saat frame pertama. Harus sama dengan wajah pada
+/// splash sistem Android (res/drawable/splash_icon.xml, 150 dp) supaya
+/// perpindahan dari splash Android ke splash Flutter tidak terlihat.
+const double _faceSize = 150;
+
+/// Jarak wajah naik ke atas setelah muncul.
+const double _faceLift = 70;
+
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -20,56 +30,68 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
-  late final AnimationController _entranceController;
+  late final AnimationController _introController;
   late final AnimationController _routeController;
 
-  late final Animation<double> _logoScale;
-  late final Animation<double> _logoFade;
+  late final Animation<double> _backgroundFade;
+  late final Animation<double> _faceMove;
   late final Animation<double> _contentFade;
   late final Animation<Offset> _contentSlide;
 
   _GpsState _gpsState = _GpsState.loading;
+  String _version = '';
 
   @override
   void initState() {
     super.initState();
 
-    _entranceController = AnimationController(
+    _introController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 900),
+      duration: const Duration(milliseconds: 1300),
     );
 
     _routeController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2600),
+      duration: const Duration(milliseconds: 2400),
     )..repeat();
 
-    _logoScale = Tween<double>(begin: 0.88, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _entranceController,
-        curve: const Interval(0.0, 0.7, curve: Curves.easeOutCubic),
-      ),
+    _backgroundFade = CurvedAnimation(
+      parent: _introController,
+      curve: const Interval(0.0, 0.5, curve: Curves.easeOut),
     );
 
-    _logoFade = CurvedAnimation(
-      parent: _entranceController,
-      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
+    _faceMove = CurvedAnimation(
+      parent: _introController,
+      curve: const Interval(0.3, 0.8, curve: Curves.easeOutCubic),
     );
 
     _contentFade = CurvedAnimation(
-      parent: _entranceController,
-      curve: const Interval(0.3, 1.0, curve: Curves.easeOut),
+      parent: _introController,
+      curve: const Interval(0.55, 1.0, curve: Curves.easeOut),
     );
 
-    _contentSlide =
-        Tween<Offset>(begin: const Offset(0, 0.10), end: Offset.zero).animate(
-          CurvedAnimation(
-            parent: _entranceController,
-            curve: const Interval(0.3, 1.0, curve: Curves.easeOutCubic),
-          ),
-        );
+    _contentSlide = Tween<Offset>(
+      begin: const Offset(0, 0.25),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _introController,
+        curve: const Interval(0.55, 1.0, curve: Curves.easeOutCubic),
+      ),
+    );
 
+    _loadVersion();
     _boot();
+  }
+
+  Future<void> _loadVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() => _version = 'v${info.version}');
+    } catch (_) {
+      // Versi hanya hiasan; abaikan bila gagal dibaca.
+    }
   }
 
   Future<void> _boot() async {
@@ -83,9 +105,9 @@ class _SplashScreenState extends State<SplashScreen>
       const Duration(seconds: 2),
     );
 
-    await _entranceController.forward();
+    await _introController.forward();
 
-    const minDisplayMs = 900;
+    const minDisplayMs = 1700;
     final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
     final remaining = minDisplayMs - elapsed;
 
@@ -102,7 +124,10 @@ class _SplashScreenState extends State<SplashScreen>
       update = null;
     }
 
-    if (mounted && update != null && update.updateAvailable && update.htmlUrl != null) {
+    if (mounted &&
+        update != null &&
+        update.updateAvailable &&
+        update.htmlUrl != null) {
       await _showUpdateDialog(update);
     }
 
@@ -110,7 +135,7 @@ class _SplashScreenState extends State<SplashScreen>
 
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 400),
+        transitionDuration: const Duration(milliseconds: 450),
         pageBuilder: (_, __, ___) => const MainShell(),
         transitionsBuilder: (_, animation, __, child) {
           return FadeTransition(opacity: animation, child: child);
@@ -168,7 +193,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   void dispose() {
-    _entranceController.dispose();
+    _introController.dispose();
     _routeController.dispose();
     super.dispose();
   }
@@ -187,123 +212,252 @@ class _SplashScreenState extends State<SplashScreen>
   Color get _statusColor {
     switch (_gpsState) {
       case _GpsState.loading:
-        return AppColors.textSecondary;
+        return Colors.white70;
       case _GpsState.ready:
-        return AppColors.success;
+        return const Color(0xFF69F0AE);
       case _GpsState.failed:
-        return AppColors.warning;
+        return const Color(0xFFFFD180);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
-          child: Column(
-            children: [
-              const Spacer(flex: 3),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: AppColors.splash,
+      ),
+      child: Scaffold(
+        backgroundColor: AppColors.splash,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Gradasi dan lingkaran hiasan muncul pelan setelah frame pertama.
+            FadeTransition(
+              opacity: _backgroundFade,
+              child: const _SplashBackground(),
+            ),
 
-              // Logo ABOT dengan mata.
-              FadeTransition(
-                opacity: _logoFade,
-                child: ScaleTransition(
-                  scale: _logoScale,
-                  child: Container(
-                    width: 132,
-                    height: 132,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.surface,
-                      border: Border.all(color: AppColors.divider),
-                      boxShadow: AppShadows.card,
-                    ),
-                    child: const Center(
-                      child: AbotFace(
-                        size: 76,
-                        color: AppColors.primary,
-                        blinkInterval: Duration.zero,
-                      ),
+            // Wajah ABOT: mulai tepat di tengah (sama dengan splash Android),
+            // berkedip, lalu naik memberi ruang untuk nama aplikasi.
+            Center(
+              child: AnimatedBuilder(
+                animation: _faceMove,
+                builder: (context, child) {
+                  return Transform.translate(
+                    offset: Offset(0, -_faceLift * _faceMove.value),
+                    child: child,
+                  );
+                },
+                child: const AbotFace(
+                  size: _faceSize,
+                  color: Colors.white,
+                  blinkInterval: Duration(milliseconds: 700),
+                ),
+              ),
+            ),
+
+            // Nama, slogan, dan status GPS.
+            Center(
+              child: Transform.translate(
+                offset: const Offset(0, 62),
+                child: SlideTransition(
+                  position: _contentSlide,
+                  child: FadeTransition(
+                    opacity: _contentFade,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'ABOT Driver',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.8,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Teman perjalanan pintar untuk driver',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.78),
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        _StatusPill(
+                          text: _statusText,
+                          dotColor: _statusColor,
+                          loading: _gpsState == _GpsState.loading,
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
+            ),
 
-              const SizedBox(height: 28),
-
-              // Nama dan status.
-              SlideTransition(
-                position: _contentSlide,
+            // Garis rute bergerak dan versi aplikasi di bagian bawah.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(
+                top: false,
                 child: FadeTransition(
                   opacity: _contentFade,
-                  child: Column(
-                    children: [
-                      const Text(
-                        'ABOT Driver',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.8,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 220,
+                          height: 44,
+                          child: AnimatedBuilder(
+                            animation: _routeController,
+                            builder: (context, child) {
+                              return CustomPaint(
+                                painter: _RoutePainter(
+                                  progress: _routeController.value,
+                                  accent: Colors.white,
+                                  muted: Colors.white,
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: _statusColor,
-                              shape: BoxShape.circle,
-                            ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _version.isEmpty ? ' ' : 'ABOT Driver $_version',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.55),
+                            fontSize: 12,
+                            letterSpacing: 0.3,
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _statusText,
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
-              const SizedBox(height: 34),
+/// Latar biru bergradasi dengan dua lingkaran transparan sebagai hiasan.
+class _SplashBackground extends StatelessWidget {
+  const _SplashBackground();
 
-              // Ilustrasi route.
-              FadeTransition(
-                opacity: _contentFade,
-                child: SizedBox(
-                  width: 210,
-                  height: 44,
-                  child: AnimatedBuilder(
-                    animation: _routeController,
-                    builder: (context, child) {
-                      return CustomPaint(
-                        painter: _RoutePainter(
-                          progress: _routeController.value,
-                          accent: AppColors.primary,
-                          muted: AppColors.textSecondary,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-
-              const Spacer(flex: 4),
-            ],
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0xFF1E88E5),
+                AppColors.splash,
+                AppColors.primaryDark,
+              ],
+            ),
           ),
         ),
+        Positioned(
+          top: -90,
+          right: -70,
+          child: _GlowCircle(size: 260),
+        ),
+        Positioned(
+          bottom: -120,
+          left: -90,
+          child: _GlowCircle(size: 320),
+        ),
+      ],
+    );
+  }
+}
+
+class _GlowCircle extends StatelessWidget {
+  final double size;
+
+  const _GlowCircle({required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white.withValues(alpha: 0.06),
+      ),
+    );
+  }
+}
+
+/// Label status GPS berbentuk kapsul transparan.
+class _StatusPill extends StatelessWidget {
+  final String text;
+  final Color dotColor;
+  final bool loading;
+
+  const _StatusPill({
+    required this.text,
+    required this.dotColor,
+    required this.loading,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (loading)
+            const SizedBox(
+              width: 10,
+              height: 10,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.6,
+                color: Colors.white,
+              ),
+            )
+          else
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          const SizedBox(width: 8),
+          Text(
+            text,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
       ),
     );
   }
