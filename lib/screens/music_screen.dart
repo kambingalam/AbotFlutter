@@ -8,40 +8,149 @@ import '../services/abot_device_state.dart';
 import '../services/music_controller.dart';
 
 /// Pilih lagu atau radio di HP, suaranya keluar dari speaker ABOT.
-class MusicScreen extends StatelessWidget {
-  const MusicScreen({super.key});
+///
+/// [asTab] = true saat dipakai sebagai tab Musik di navbar (tanpa tombol
+/// kembali, judul besar). Bisa juga dibuka sebagai halaman biasa.
+class MusicScreen extends StatefulWidget {
+  const MusicScreen({super.key, this.asTab = false});
+
+  final bool asTab;
+
+  @override
+  State<MusicScreen> createState() => _MusicScreenState();
+}
+
+class _MusicScreenState extends State<MusicScreen> {
+  MusicSource _source = MusicSource.radio;
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Musik ke ABOT'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(icon: Icon(Icons.radio), text: 'Radio Indonesia'),
-              Tab(icon: Icon(Icons.library_music_outlined), text: 'Lagu Audius'),
+    final scheme = Theme.of(context).colorScheme;
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.asTab)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Musik',
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                Text(
+                  'Diputar lewat speaker ABOT',
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        const _OfflineBanner(),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: _NowPlayingCard(),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: _SourceToggle(
+            value: _source,
+            onChanged: (source) => setState(() => _source = source),
+          ),
+        ),
+        Expanded(
+          child: IndexedStack(
+            index: _source == MusicSource.radio ? 0 : 1,
+            children: const [
+              _CatalogTab(kind: MusicSource.radio),
+              _CatalogTab(kind: MusicSource.audius),
             ],
           ),
         ),
-        body: const Column(
-          children: [
-            _OfflineBanner(),
-            Expanded(
-              child: TabBarView(
+      ],
+    );
+
+    if (widget.asTab) {
+      return Scaffold(body: SafeArea(bottom: false, child: body));
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Musik ke ABOT')),
+      body: body,
+    );
+  }
+}
+
+/// Pilihan sumber musik: Radio | Lagu.
+class _SourceToggle extends StatelessWidget {
+  const _SourceToggle({required this.value, required this.onChanged});
+
+  final MusicSource value;
+  final ValueChanged<MusicSource> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    Widget option(MusicSource source, IconData icon, String label) {
+      final selected = value == source;
+      return Expanded(
+        child: Material(
+          color: selected ? _cardColor(context) : Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => onChanged(source),
+            child: SizedBox(
+              height: 38,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  _CatalogTab(kind: MusicSource.radio),
-                  _CatalogTab(kind: MusicSource.audius),
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ],
               ),
             ),
-            _NowPlayingBar(),
-          ],
+          ),
         ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          option(MusicSource.radio, Icons.radio, 'Radio'),
+          option(MusicSource.audius, Icons.library_music_outlined, 'Lagu'),
+        ],
       ),
     );
   }
+}
+
+/// Warna kartu: putih di tema terang, abu gelap di tema gelap.
+Color _cardColor(BuildContext context) {
+  final theme = Theme.of(context);
+  return theme.brightness == Brightness.dark ? theme.colorScheme.surfaceContainerHigh : Colors.white;
 }
 
 class _OfflineBanner extends StatelessWidget {
@@ -74,8 +183,7 @@ class _CatalogTab extends StatefulWidget {
   State<_CatalogTab> createState() => _CatalogTabState();
 }
 
-class _CatalogTabState extends State<_CatalogTab>
-    with AutomaticKeepAliveClientMixin {
+class _CatalogTabState extends State<_CatalogTab> with AutomaticKeepAliveClientMixin {
   final TextEditingController _queryController = TextEditingController();
   List<MusicItem> _items = const [];
   bool _loading = false;
@@ -107,9 +215,7 @@ class _CatalogTabState extends State<_CatalogTab>
     });
     final catalog = context.read<MusicController>().catalog;
     try {
-      final items = _isRadio
-          ? await catalog.radioStations(query: query)
-          : await catalog.searchSongs(query);
+      final items = _isRadio ? await catalog.radioStations(query: query) : await catalog.searchSongs(query);
       if (!mounted || requestId != _requestId) return;
       setState(() {
         _items = items;
@@ -139,9 +245,7 @@ class _CatalogTabState extends State<_CatalogTab>
             textInputAction: TextInputAction.search,
             onSubmitted: _load,
             decoration: InputDecoration(
-              hintText: _isRadio
-                  ? 'Cari stasiun (mis. Prambors, RRI, Medan)'
-                  : 'Cari judul atau artis',
+              hintText: _isRadio ? 'Cari stasiun (mis. Prambors, RRI, Medan)' : 'Cari judul atau artis',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: IconButton(
                 tooltip: 'Hapus',
@@ -152,6 +256,7 @@ class _CatalogTabState extends State<_CatalogTab>
                 },
               ),
               filled: true,
+              fillColor: _cardColor(context),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(28),
                 borderSide: BorderSide.none,
@@ -195,33 +300,39 @@ class _CatalogTabState extends State<_CatalogTab>
     }
 
     final controller = context.watch<MusicController>();
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 12),
-      itemCount: _items.length,
-      separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
-      itemBuilder: (context, index) {
-        final item = _items[index];
-        final selected = controller.current?.id == item.id;
-        final subtitle = [
-          item.artist,
-          if (item.detail != null) item.detail!,
-          if (item.durationLabel.isNotEmpty) item.durationLabel,
-        ].where((part) => part.isNotEmpty).join(' · ');
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: _cardColor(context),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: ListView.separated(
+        padding: EdgeInsets.zero,
+        itemCount: _items.length,
+        separatorBuilder: (_, __) => const Divider(height: 1, indent: 72),
+        itemBuilder: (context, index) {
+          final item = _items[index];
+          final selected = controller.current?.id == item.id;
+          final subtitle = [
+            item.artist,
+            if (item.detail != null) item.detail!,
+            if (item.durationLabel.isNotEmpty) item.durationLabel,
+          ].where((part) => part.isNotEmpty).join(' · ');
 
-        return ListTile(
-          selected: selected,
-          leading: _Artwork(item: item),
-          title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: Icon(
-            selected && controller.state == AbotMusicState.playing
-                ? Icons.graphic_eq
-                : Icons.play_circle_outline,
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
-          ),
-          onTap: () => controller.playQueue(_items, index),
-        );
-      },
+          return ListTile(
+            selected: selected,
+            leading: _Artwork(item: item),
+            title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: Icon(
+              selected && controller.state == AbotMusicState.playing ? Icons.graphic_eq : Icons.play_circle_outline,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            onTap: () => controller.playQueue(_items, index),
+          );
+        },
+      ),
     );
   }
 }
@@ -297,140 +408,195 @@ class _Message extends StatelessWidget {
   }
 }
 
-/// Bar "sedang diputar di ABOT" + kontrol + volume.
-class _NowPlayingBar extends StatelessWidget {
-  const _NowPlayingBar();
+/// Kartu biru "Sedang diputar di ABOT" + kontrol + volume.
+class _NowPlayingCard extends StatelessWidget {
+  const _NowPlayingCard();
 
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<MusicController>();
     final device = context.watch<AbotDeviceState>();
-    final scheme = Theme.of(context).colorScheme;
+    const onCard = Colors.white;
+    final onCardSoft = Colors.white.withValues(alpha: 0.78);
 
     final error = controller.error;
     final item = controller.current;
     final external = controller.externalTitle;
-    if (item == null && external == null && error == null) {
-      return const SizedBox.shrink();
-    }
+    final hasMusic = item != null || external != null;
 
-    final title = item?.title ?? external ?? 'Musik';
+    final title = item?.title ?? external ?? 'Belum ada musik';
+    final subtitle = hasMusic
+        ? [
+            if (item?.artist.isNotEmpty ?? false) item!.artist,
+            if (item?.live == true) 'Siaran langsung',
+          ].join(' · ')
+        : 'Pilih radio atau lagu di bawah';
     final statusText = switch (controller.state) {
-      AbotMusicState.loading => 'Memuat di ABOT...',
-      AbotMusicState.playing => item?.live == true ? 'Siaran langsung di ABOT' : 'Diputar di ABOT',
-      AbotMusicState.paused => 'Dijeda',
-      AbotMusicState.idle => 'Berhenti',
+      AbotMusicState.loading => 'MEMUAT DI ABOT...',
+      AbotMusicState.playing => 'SEDANG DIPUTAR DI ABOT',
+      AbotMusicState.paused => 'DIJEDA',
+      AbotMusicState.idle => hasMusic ? 'BERHENTI' : 'MUSIK KE ABOT',
     };
     final playing = controller.state == AbotMusicState.playing;
     final volume = device.volumeLevel;
+    const maxVolume = AbotDeviceState.volumeMax;
 
-    return Material(
-      color: scheme.surfaceContainerHigh,
-      elevation: 6,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    void setVolume(int value) {
+      try {
+        device.setVolume(value.clamp(0, maxVolume));
+      } on StateError {
+        // ABOT terputus; tombol aktif lagi saat online.
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 16, 12, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1E88E5), Color(0xFF1565C0)],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8, right: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline, size: 18, color: scheme.error),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(error, style: TextStyle(color: scheme.error, fontSize: 13)),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: controller.clearError,
-                      ),
-                    ],
-                  ),
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
                 ),
-              Row(
-                children: [
-                  if (controller.state == AbotMusicState.loading)
-                    const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.4),
-                    )
-                  else
-                    Icon(Icons.speaker, color: scheme.primary),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        Text(
-                          statusText,
-                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Sebelumnya',
-                    onPressed: controller.hasPrevious ? controller.previous : null,
-                    icon: const Icon(Icons.skip_previous),
-                  ),
-                  IconButton.filled(
-                    tooltip: playing ? 'Jeda' : 'Putar',
-                    onPressed: controller.togglePause,
-                    icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                  ),
-                  IconButton(
-                    tooltip: 'Berikutnya',
-                    onPressed: controller.hasNext ? controller.next : null,
-                    icon: const Icon(Icons.skip_next),
-                  ),
-                  IconButton(
-                    tooltip: 'Stop',
-                    onPressed: controller.isActive ? controller.stop : null,
-                    icon: const Icon(Icons.stop),
-                  ),
-                ],
+                child: controller.state == AbotMusicState.loading
+                    ? const Padding(
+                        padding: EdgeInsets.all(18),
+                        child: CircularProgressIndicator(strokeWidth: 2.6),
+                      )
+                    : Icon(
+                        item?.live == true || item == null ? Icons.radio : Icons.music_note,
+                        size: 30,
+                        color: const Color(0xFF1565C0),
+                      ),
               ),
-              Row(
-                children: [
-                  Icon(Icons.volume_down, size: 20, color: scheme.onSurfaceVariant),
-                  Expanded(
-                    child: Slider(
-                      value: (volume ?? 3).toDouble(),
-                      min: 0,
-                      max: AbotDeviceState.volumeMax.toDouble(),
-                      divisions: AbotDeviceState.volumeMax,
-                      label: 'Volume ${volume ?? 3}',
-                      onChanged: device.isOnline
-                          ? (value) {
-                              try {
-                                device.setVolume(value.round());
-                              } on StateError {
-                                // ABOT terputus; slider kembali saat online.
-                              }
-                            }
-                          : null,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      statusText,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: onCardSoft,
+                      ),
                     ),
-                  ),
-                  Icon(Icons.volume_up, size: 20, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: onCard,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: onCardSoft),
+                      ),
+                  ],
+                ),
               ),
             ],
           ),
-        ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline, size: 18, color: onCard),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(error, style: const TextStyle(color: onCard, fontSize: 13)),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    color: onCard,
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: controller.clearError,
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Sebelumnya',
+                color: onCard,
+                disabledColor: Colors.white38,
+                onPressed: controller.hasPrevious ? controller.previous : null,
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+              IconButton.filled(
+                tooltip: playing ? 'Jeda' : 'Putar',
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF1565C0),
+                  disabledBackgroundColor: Colors.white24,
+                ),
+                onPressed: hasMusic ? controller.togglePause : null,
+                icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+              ),
+              IconButton(
+                tooltip: 'Berikutnya',
+                color: onCard,
+                disabledColor: Colors.white38,
+                onPressed: controller.hasNext ? controller.next : null,
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+              IconButton(
+                tooltip: 'Stop',
+                color: onCard,
+                disabledColor: Colors.white38,
+                onPressed: controller.isActive ? controller.stop : null,
+                icon: const Icon(Icons.stop_rounded),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Kecilkan',
+                color: onCard,
+                disabledColor: Colors.white38,
+                visualDensity: VisualDensity.compact,
+                onPressed: device.isOnline && (volume ?? 1) > 0 ? () => setVolume((volume ?? 3) - 1) : null,
+                icon: const Icon(Icons.volume_down_rounded),
+              ),
+              Text(
+                '${volume ?? '-'}/$maxVolume',
+                style: const TextStyle(fontWeight: FontWeight.w700, color: onCard),
+              ),
+              IconButton(
+                tooltip: 'Keraskan',
+                color: onCard,
+                disabledColor: Colors.white38,
+                visualDensity: VisualDensity.compact,
+                onPressed: device.isOnline && (volume ?? 0) < maxVolume ? () => setVolume((volume ?? 3) + 1) : null,
+                icon: const Icon(Icons.volume_up_rounded),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
