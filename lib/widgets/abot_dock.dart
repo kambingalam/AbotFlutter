@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../services/abot_device_state.dart';
+import '../services/music_controller.dart';
 import '../theme/app_theme.dart';
 import 'abot_face.dart';
 
@@ -244,9 +246,7 @@ class AbotDock extends StatelessWidget {
 
     if (battery != null) {
       facts.add(_Fact(
-        icon: device.batteryCharging
-            ? Icons.battery_charging_full
-            : Icons.battery_std,
+        icon: device.batteryCharging ? Icons.battery_charging_full : Icons.battery_std,
         text: '$battery%',
         color: AbotFormat.batteryColor(battery),
       ));
@@ -259,6 +259,19 @@ class AbotDock extends StatelessWidget {
         icon: device.volumeLevel == 0 ? Icons.volume_off : Icons.volume_up,
         text: AbotFormat.volume(device.volumeLevel),
       ));
+    }
+    // Musik yang sedang diputar di ABOT (dari tab Musik / perintah suara).
+    final music = context.watch<MusicController?>();
+    if (music != null && music.isActive) {
+      final title = music.current?.title ?? music.externalTitle;
+      if (title != null && title.isNotEmpty) {
+        facts.add(_Fact(
+          icon: music.state == AbotMusicState.paused ? Icons.pause : Icons.music_note,
+          text: title,
+          color: Theme.of(context).colorScheme.primary,
+          maxTextWidth: 150,
+        ));
+      }
     }
     if (facts.isEmpty) {
       return _line(context, 'Menunggu data pertama dari ABOT...');
@@ -319,8 +332,7 @@ class AbotDock extends StatelessWidget {
       );
     }
 
-    final needsSettings = device.status == AbotLinkStatus.noToken ||
-        device.status == AbotLinkStatus.authFailed;
+    final needsSettings = device.status == AbotLinkStatus.noToken || device.status == AbotLinkStatus.authFailed;
     final busy = checking || info.busy;
 
     return FilledButton.icon(
@@ -377,7 +389,10 @@ class _Fact extends StatelessWidget {
   final String text;
   final Color? color;
 
-  const _Fact({required this.icon, required this.text, this.color});
+  /// Batas lebar teks (judul lagu panjang dipotong dengan "...").
+  final double? maxTextWidth;
+
+  const _Fact({required this.icon, required this.text, this.color, this.maxTextWidth});
 
   @override
   Widget build(BuildContext context) {
@@ -388,12 +403,17 @@ class _Fact extends StatelessWidget {
       children: [
         Icon(icon, size: 15, color: color ?? scheme.onSurfaceVariant),
         const SizedBox(width: 3),
-        Text(
-          text,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurface,
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxTextWidth ?? double.infinity),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
           ),
         ),
       ],
