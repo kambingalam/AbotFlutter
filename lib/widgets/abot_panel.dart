@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../screens/conversation_screen.dart';
-import '../screens/settings_screen.dart';
+import '../screens/main_shell.dart';
 import '../services/abot_check.dart';
 import '../services/abot_conversation_service.dart';
 import '../services/abot_device_state.dart';
@@ -10,7 +10,6 @@ import '../services/abot_mqtt_service.dart';
 import '../theme/app_theme.dart';
 import 'abot_dock.dart';
 import 'firmware_ota_card.dart';
-import 'play_link_dialog.dart';
 
 /// Isi lengkap kondisi & kontrol ABOT.
 ///
@@ -23,7 +22,7 @@ class AbotPanel extends StatefulWidget {
   /// Tampilkan pegangan geser di atas (untuk lembar bawah).
   final bool showHandle;
 
-  /// Widget tambahan di bagian bawah (mis. menu di tab ABOT).
+  /// Widget tambahan di bagian bawah panel.
   final List<Widget> footer;
 
   const AbotPanel({
@@ -82,12 +81,6 @@ class _AbotPanelState extends State<AbotPanel> {
         SnackBar(content: Text('Gagal kirim ke ABOT: $message')),
       );
     }
-  }
-
-  Future<void> _playLink() async {
-    final url = await showPlayLinkDialog(context);
-    if (!mounted || url == null) return;
-    _send((device) => device.playUrl(url), ok: 'Perintah putar terkirim');
   }
 
   void _push(Widget page) {
@@ -231,9 +224,7 @@ class _AbotPanelState extends State<AbotPanel> {
 
     final color = AbotFormat.batteryColor(percent);
     final millivolts = device.batteryMilliVolts;
-    final volts = millivolts == null
-        ? ''
-        : ' · ${(millivolts / 1000).toStringAsFixed(2)} V';
+    final volts = millivolts == null ? '' : ' · ${(millivolts / 1000).toStringAsFixed(2)} V';
 
     return _Tile(
       icon: device.batteryCharging ? Icons.battery_charging_full : Icons.battery_std,
@@ -349,9 +340,7 @@ class _AbotPanelState extends State<AbotPanel> {
                 ),
               ),
               Text(
-                _draggingVolume != null
-                    ? AbotFormat.volume(_draggingVolume!.round())
-                    : AbotFormat.volume(level),
+                _draggingVolume != null ? AbotFormat.volume(_draggingVolume!.round()) : AbotFormat.volume(level),
                 style: TextStyle(
                   fontWeight: FontWeight.w700,
                   color: scheme.primary,
@@ -372,9 +361,7 @@ class _AbotPanelState extends State<AbotPanel> {
                   min: 0,
                   max: max.toDouble(),
                   divisions: max,
-                  onChanged: enabled
-                      ? (value) => setState(() => _draggingVolume = value)
-                      : null,
+                  onChanged: enabled ? (value) => setState(() => _draggingVolume = value) : null,
                   onChangeEnd: enabled
                       ? (value) {
                           setState(() => _draggingVolume = null);
@@ -428,22 +415,18 @@ class _AbotPanelState extends State<AbotPanel> {
                   ),
                 ),
                 Text(
-                  playing
-                      ? 'Tekan stop untuk menghentikan'
-                      : 'Putar lagu dari link di speaker ABOT',
+                  playing ? 'Tekan stop untuk menghentikan' : 'Pilih radio atau lagu di tab Musik',
                   style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
           ),
           IconButton.filled(
-            tooltip: playing ? 'Hentikan musik' : 'Putar dari link',
-            onPressed: !enabled
-                ? null
-                : (playing
-                    ? () => _send((d) => d.stopMusic(), ok: 'Perintah stop terkirim')
-                    : _playLink),
-            icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+            tooltip: playing ? 'Hentikan musik' : 'Buka tab Musik',
+            onPressed: playing
+                ? (enabled ? () => _send((d) => d.stopMusic(), ok: 'Perintah stop terkirim') : null)
+                : () => ShellNavigation.go(context, ShellTab.music),
+            icon: Icon(playing ? Icons.stop_rounded : Icons.library_music_rounded),
           ),
         ],
       ),
@@ -483,7 +466,7 @@ class _AbotPanelState extends State<AbotPanel> {
           child: _ActionButton(
             icon: Icons.settings_outlined,
             label: 'Atur',
-            onTap: () => _push(const SettingsScreen()),
+            onTap: () => ShellNavigation.go(context, ShellTab.settings),
           ),
         ),
       ],

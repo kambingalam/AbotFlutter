@@ -25,8 +25,8 @@ import '../widgets/onboarding_overlay.dart';
 import '../widgets/quick_destination_chips.dart';
 import 'conversation_screen.dart';
 import 'preview_screen.dart';
+import 'main_shell.dart';
 import 'search_screen.dart';
-import 'settings_screen.dart';
 
 /// Tab Peta: peta bersih, kartu peringatan berprioritas, dan dock ABOT.
 class HomeScreen extends StatefulWidget {
@@ -54,6 +54,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadMapStyle();
+    // Gaya peta bisa diganti dari tab Pengaturan: ikut perbarui peta.
+    MapTiles.preferred.addListener(_onMapStyleChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -82,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    MapTiles.preferred.removeListener(_onMapStyleChanged);
     _map.dispose();
     super.dispose();
   }
@@ -91,15 +94,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // ============================================================
   MapStyle get _mapStyle => MapTiles.preferred.value;
 
+  void _onMapStyleChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _loadMapStyle() async {
     await MapTiles.load();
     if (mounted) setState(() {});
   }
 
   Future<void> _toggleMapStyle() async {
-    final next = _mapStyle == MapStyle.standard
-        ? MapStyle.humanitarian
-        : MapStyle.standard;
+    final next = _mapStyle == MapStyle.standard ? MapStyle.humanitarian : MapStyle.standard;
     await MapTiles.setPreferred(next);
     if (!mounted) return;
     setState(() {});
@@ -231,9 +236,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _openSettings() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const SettingsScreen()),
-    );
+    ShellNavigation.go(context, ShellTab.settings);
   }
 
   void _openConversation() {
@@ -294,9 +297,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 children: [
                   Expanded(
                     child: issues.isEmpty
-                        ? Align(
-                            alignment: Alignment.centerLeft,
-                            child: _greeting(context),
+                        // Tinggi tetap = tinggi tombol obrolan, supaya sapaan
+                        // sejajar di atas (Align tanpa batas tinggi membuat
+                        // sapaan turun ke tengah layar).
+                        ? SizedBox(
+                            height: 50,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: _greeting(context),
+                            ),
                           )
                         : HomeStatusAlert(issues: issues),
                   ),
@@ -333,18 +342,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         children: [
                           _squareButton(
                             context,
-                            icon: _mapStyle == MapStyle.standard
-                                ? Icons.layers_outlined
-                                : Icons.layers,
+                            icon: _mapStyle == MapStyle.standard ? Icons.layers_outlined : Icons.layers,
                             tooltip: 'Ganti gaya peta',
                             onTap: _toggleMapStyle,
                           ),
                           const SizedBox(height: 10),
                           _squareButton(
                             context,
-                            icon: _followUser
-                                ? Icons.my_location
-                                : Icons.location_searching,
+                            icon: _followUser ? Icons.my_location : Icons.location_searching,
                             tooltip: 'Kembali ke posisi saya',
                             highlight: true,
                             onTap: () => _recenter(userPos),

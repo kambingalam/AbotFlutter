@@ -2,11 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/abot_device_state.dart';
-import 'abot_tab_screen.dart';
 import 'history_tab_screen.dart';
 import 'home_screen.dart';
+import 'music_screen.dart';
+import 'settings_screen.dart';
 
-/// Kerangka utama app: tab Peta, ABOT, dan Riwayat.
+/// Tab di navbar bawah.
+///
+/// Kontrol ABOT saat berkendara ada di dock tab Peta; urusan perangkat
+/// (pairing, firmware, log) ada di tab Pengaturan. Tidak ada tab ABOT
+/// terpisah agar tampilan yang sama tidak muncul dua kali.
+enum ShellTab { map, music, history, settings }
+
+/// Pindah tab dari mana saja (mis. tombol "Atur" di panel atau peringatan).
+class ShellNavigation {
+  ShellNavigation._();
+
+  static final ValueNotifier<ShellTab> current = ValueNotifier(ShellTab.map);
+
+  /// Tutup halaman/lembar yang terbuka di atas shell, lalu pindah tab.
+  static void go(BuildContext context, ShellTab tab) {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    current.value = tab;
+  }
+}
+
+/// Kerangka utama app: tab Peta, Musik, Riwayat, dan Pengaturan.
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
 
@@ -15,16 +36,33 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  int _index = 0;
-
   /// Naik setiap tab Riwayat dibuka agar daftarnya segar.
   int _historyRefresh = 0;
 
-  void _select(int index) {
+  ShellTab get _tab => ShellNavigation.current.value;
+
+  @override
+  void initState() {
+    super.initState();
+    ShellNavigation.current.value = ShellTab.map;
+    ShellNavigation.current.addListener(_onTabChanged);
+  }
+
+  @override
+  void dispose() {
+    ShellNavigation.current.removeListener(_onTabChanged);
+    super.dispose();
+  }
+
+  void _onTabChanged() {
+    if (!mounted) return;
     setState(() {
-      if (index == 2 && _index != 2) _historyRefresh++;
-      _index = index;
+      if (_tab == ShellTab.history) _historyRefresh++;
     });
+  }
+
+  void _select(int index) {
+    ShellNavigation.current.value = ShellTab.values[index];
   }
 
   @override
@@ -35,21 +73,22 @@ class _MainShellState extends State<MainShell> {
 
     return PopScope(
       // Tombol kembali di tab lain: kembali ke Peta dulu.
-      canPop: _index == 0,
+      canPop: _tab == ShellTab.map,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _index != 0) _select(0);
+        if (!didPop && _tab != ShellTab.map) _select(0);
       },
       child: Scaffold(
         body: IndexedStack(
-          index: _index,
+          index: _tab.index,
           children: [
             const HomeScreen(),
-            const AbotTabScreen(),
+            const MusicScreen(asTab: true),
             HistoryTabScreen(refreshToken: _historyRefresh),
+            const SettingsScreen(asTab: true),
           ],
         ),
         bottomNavigationBar: NavigationBar(
-          selectedIndex: _index,
+          selectedIndex: _tab.index,
           onDestinationSelected: _select,
           height: 72,
           destinations: [
@@ -58,19 +97,24 @@ class _MainShellState extends State<MainShell> {
               selectedIcon: Icon(Icons.map),
               label: 'Peta',
             ),
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: !abotReady,
-                smallSize: 8,
-                child: const Icon(Icons.smart_toy_outlined),
-              ),
-              selectedIcon: const Icon(Icons.smart_toy),
-              label: 'ABOT',
+            const NavigationDestination(
+              icon: Icon(Icons.library_music_outlined),
+              selectedIcon: Icon(Icons.library_music),
+              label: 'Musik',
             ),
             const NavigationDestination(
               icon: Icon(Icons.history_outlined),
               selectedIcon: Icon(Icons.history),
               label: 'Riwayat',
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: !abotReady,
+                smallSize: 8,
+                child: const Icon(Icons.settings_outlined),
+              ),
+              selectedIcon: const Icon(Icons.settings),
+              label: 'Pengaturan',
             ),
           ],
         ),
