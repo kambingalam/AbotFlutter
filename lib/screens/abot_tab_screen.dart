@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../widgets/abot_panel.dart';
 import 'ble_diagnostic_screen.dart';
 import 'device_log_screen.dart';
+import 'music_screen.dart';
 import 'settings_screen.dart';
 
 /// Tab ABOT: kondisi, kontrol, dan menu perangkat.
@@ -38,6 +39,13 @@ class AbotTabScreen extends StatelessWidget {
             color: scheme.surfaceContainerHigh,
             child: Column(
               children: [
+                ListTile(
+                  leading: const Icon(Icons.queue_music),
+                  title: const Text('Musik ke ABOT'),
+                  subtitle: const Text('Pilih radio atau lagu di HP, diputar speaker ABOT'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _push(context, const MusicScreen()),
+                ),
                 ListTile(
                   leading: const Icon(Icons.receipt_long_outlined),
                   title: const Text('Log perangkat'),

@@ -15,6 +15,7 @@ import 'services/background_service.dart';
 import 'services/ble_diagnostic_service.dart';
 import 'services/gps_service.dart';
 import 'services/mock_ble_service.dart';
+import 'services/music_controller.dart';
 import 'services/osrm_service.dart';
 import 'services/ota_link.dart';
 import 'services/ota_service.dart';
@@ -103,6 +104,16 @@ class AbotDriverApp extends StatelessWidget {
         // ============================================================
         ChangeNotifierProvider<AbotDeviceState>(
           create: (context) => AbotDeviceState(context.read<AbotMqttService>()),
+        ),
+
+        // ============================================================
+        // MUSIK DARI HP KE SPEAKER ABOT (antrean diatur HP)
+        // ============================================================
+        ChangeNotifierProvider<MusicController>(
+          // lazy: false agar event "ended" dari ABOT tetap memutar lagu
+          // berikutnya walau layar musik sudah ditutup.
+          lazy: false,
+          create: (context) => MusicController(context.read<AbotMqttService>()),
         ),
 
         // ============================================================
