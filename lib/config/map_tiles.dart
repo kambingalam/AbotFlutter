@@ -43,6 +43,15 @@ class MapTiles {
   /// TODO: ganti dengan application ID asli sebelum rilis.
   static const String userAgentPackageName = 'com.example.abot_drivers';
 
+  /// User-Agent khusus server HOT: server openstreetmap.fr menolak
+  /// "flutter_map (...)" (HTTP 500) sehingga peta HOT kosong.
+  static const String _hotUserAgent =
+      'ABOTDriver/1.0 (+https://github.com/kambingalam/AbotFlutter)';
+
+  /// Server HOT hanya punya tile sampai zoom 18 (zoom 19 = HTTP 404);
+  /// di atas itu tile zoom 18 diperbesar.
+  static const int _hotMaxNativeZoom = 18;
+
   /// Gaya pilihan pengemudi, dipakai semua layar peta.
   static final ValueNotifier<MapStyle> preferred =
       ValueNotifier<MapStyle>(MapStyle.standard);
@@ -101,10 +110,14 @@ class MapTiles {
     final String url;
     String? fallback;
     var invertForDark = dark;
+    var provider = TileCacheService.tileProvider;
+    int? maxNativeZoom;
 
     if (selected == MapStyle.humanitarian) {
       url = _osmHumanitarian;
       fallback = _osmStandard;
+      provider = TileCacheService.tileProviderWithUserAgent(_hotUserAgent);
+      maxNativeZoom = _hotMaxNativeZoom;
     } else if (hasMapTiler) {
       // MapTiler punya gaya gelap sendiri, jadi tidak perlu filter warna.
       url = _mapTiler(dark ? 'dataviz-dark' : 'streets-v2');
@@ -119,7 +132,8 @@ class MapTiles {
       fallbackUrl: fallback,
       userAgentPackageName: userAgentPackageName,
       maxZoom: 19,
-      tileProvider: TileCacheService.tileProvider,
+      maxNativeZoom: maxNativeZoom ?? 19,
+      tileProvider: provider,
       tileBuilder: invertForDark ? darkModeTileBuilder : null,
     );
   }

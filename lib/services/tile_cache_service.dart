@@ -41,14 +41,26 @@ class TileCacheService {
   /// cacheFirst memprioritaskan cache dan menggunakan jaringan
   /// jika tile belum tersedia atau sudah kedaluwarsa.
   static TileProvider get tileProvider {
+    return store.getTileProvider(settings: _settings);
+  }
+
+  /// Sama seperti [tileProvider], tetapi dengan User-Agent sendiri.
+  ///
+  /// Beberapa server tile (mis. OSM Humanitarian di openstreetmap.fr)
+  /// menolak User-Agent bawaan "flutter_map (...)" dengan HTTP 500,
+  /// sehingga peta tampil kosong.
+  static TileProvider tileProviderWithUserAgent(String userAgent) {
     return store.getTileProvider(
-      settings: FMTCTileProviderSettings(
+      settings: _settings,
+      headers: {'User-Agent': userAgent},
+    );
+  }
+
+  static FMTCTileProviderSettings get _settings => FMTCTileProviderSettings(
         behavior: CacheBehavior.cacheFirst,
         cachedValidDuration: const Duration(days: 16),
         maxStoreLength: _maxTileCount,
-      ),
-    );
-  }
+      );
 
   /// Inisialisasi backend dan store satu kali.
   ///
