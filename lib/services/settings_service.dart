@@ -19,6 +19,9 @@ class SettingsService extends ChangeNotifier {
   static const String _keyBackgroundMode = 'settings.backgroundMode';
   static const String _keyMqttToken = 'settings.mqtt.token';
   static const String _keyMqttTopic = 'settings.mqtt.topic';
+  static const String _keyAbotPaired = 'settings.abot.paired';
+  static const String _keyAbotName = 'settings.abot.name';
+  static const String _keyAbotSetupSkipped = 'settings.abot.setupSkipped';
 
   bool _ttsEnabled = true;
   bool _speakNearNow = true;
@@ -31,6 +34,9 @@ class SettingsService extends ChangeNotifier {
   bool _backgroundMode = true;
   String _mqttToken = '';
   String _mqttTopic = AppConfig.defaultMqttTopic;
+  bool _abotPaired = false;
+  String _abotName = '';
+  bool _abotSetupSkipped = false;
   bool _loaded = false;
   String? _lastLoadError;
 
@@ -46,6 +52,14 @@ class SettingsService extends ChangeNotifier {
   String get mqttToken => _mqttToken;
   String get mqttTopic => _mqttTopic;
   bool get hasMqttToken => _mqttToken.isNotEmpty;
+  bool get abotPaired => _abotPaired;
+  String get abotName => _abotName;
+  bool get abotSetupSkipped => _abotSetupSkipped;
+
+  /// Onboarding ABOT ditampilkan bila HP belum pernah dipasangkan dengan
+  /// ABOT (belum ada token) dan pengguna tidak memilih "lewati".
+  bool get needsAbotOnboarding =>
+      !_abotPaired && !hasMqttToken && !_abotSetupSkipped;
   bool get isLoaded => _loaded;
   String? get lastLoadError => _lastLoadError;
 
@@ -67,6 +81,9 @@ class SettingsService extends ChangeNotifier {
       _backgroundMode = prefs.getBool(_keyBackgroundMode) ?? true;
       _mqttToken = prefs.getString(_keyMqttToken) ?? '';
       _mqttTopic = prefs.getString(_keyMqttTopic) ?? AppConfig.defaultMqttTopic;
+      _abotPaired = prefs.getBool(_keyAbotPaired) ?? false;
+      _abotName = prefs.getString(_keyAbotName) ?? '';
+      _abotSetupSkipped = prefs.getBool(_keyAbotSetupSkipped) ?? false;
 
       _lastLoadError = null;
       debugPrint('[SETTINGS] Loaded');
@@ -197,6 +214,63 @@ class SettingsService extends ChangeNotifier {
     if (_mqttTopic == value) return true;
     if (!await _saveString(_keyMqttTopic, value)) return false;
     _mqttTopic = value;
+    notifyListeners();
+    return true;
+  }
+
+  // ============================================================
+  // PASANGAN ABOT (hasil onboarding lewat Bluetooth)
+  // ============================================================
+  /// Simpan token & topik yang dibuat ABOT saat pairing.
+  Future<bool> saveAbotPairing({
+    required String token,
+    required String topic,
+    required String deviceName,
+  }) async {
+    final t = token.trim();
+    final tp = topic.trim();
+    if (t.isEmpty || tp.isEmpty) return false;
+    final ok = await _save(_keyAbotPaired, (p) async {
+      return await p.setString(_keyMqttToken, t) &&
+          await p.setString(_keyMqttTopic, tp) &&
+          await p.setString(_keyAbotName, deviceName) &&
+          await p.setBool(_keyAbotPaired, true) &&
+          await p.setBool(_keyAbotSetupSkipped, false);
+    });
+    if (!ok) return false;
+    _mqttToken = t;
+    _mqttTopic = tp;
+    _abotName = deviceName;
+    _abotPaired = true;
+    _abotSetupSkipped = false;
+    notifyListeners();
+    return true;
+  }
+
+  /// Pengguna memilih masuk tanpa ABOT (onboarding tidak muncul lagi).
+  Future<bool> setAbotSetupSkipped(bool v) async {
+    if (_abotSetupSkipped == v) return true;
+    if (!await _saveBool(_keyAbotSetupSkipped, v)) return false;
+    _abotSetupSkipped = v;
+    notifyListeners();
+    return true;
+  }
+
+  /// Lupakan ABOT: hapus token, topik, dan nama. Onboarding muncul lagi.
+  Future<bool> forgetAbot() async {
+    final ok = await _save(_keyAbotPaired, (p) async {
+      await p.remove(_keyMqttToken);
+      await p.remove(_keyMqttTopic);
+      await p.remove(_keyAbotName);
+      await p.setBool(_keyAbotSetupSkipped, false);
+      return await p.setBool(_keyAbotPaired, false);
+    });
+    if (!ok) return false;
+    _mqttToken = '';
+    _mqttTopic = AppConfig.defaultMqttTopic;
+    _abotName = '';
+    _abotPaired = false;
+    _abotSetupSkipped = false;
     notifyListeners();
     return true;
   }

@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import '../services/settings_service.dart';
 import '../services/trip_manager.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/abot_face.dart';
+import 'abot_onboarding_screen.dart';
 import 'main_shell.dart';
 
 enum _GpsState { loading, ready, failed }
@@ -133,10 +135,14 @@ class _SplashScreenState extends State<SplashScreen>
 
     if (!mounted) return;
 
+    // Pertama kali / setelah "Lupakan ABOT": buka onboarding pairing ABOT.
+    final needsOnboarding = context.read<SettingsService>().needsAbotOnboarding;
+
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 450),
-        pageBuilder: (_, __, ___) => const MainShell(),
+        pageBuilder: (_, __, ___) =>
+            needsOnboarding ? const AbotOnboardingScreen() : const MainShell(),
         transitionsBuilder: (_, animation, __, child) {
           return FadeTransition(opacity: animation, child: child);
         },

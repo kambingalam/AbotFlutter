@@ -11,6 +11,7 @@ import 'services/abot_conversation_service.dart';
 import 'services/abot_device_state.dart';
 import 'services/abot_log_service.dart';
 import 'services/abot_mqtt_service.dart';
+import 'services/abot_setup_service.dart';
 import 'services/background_service.dart';
 import 'services/ble_diagnostic_service.dart';
 import 'services/gps_service.dart';
@@ -71,6 +72,13 @@ class AbotDriverApp extends StatelessWidget {
         // ============================================================
         ChangeNotifierProvider<BleDiagnosticService>(
           create: (_) => BleDiagnosticService(),
+        ),
+
+        // ============================================================
+        // PAIRING & SETUP ABOT LEWAT BLUETOOTH (onboarding)
+        // ============================================================
+        ChangeNotifierProvider<AbotSetupService>(
+          create: (_) => AbotSetupService(),
         ),
 
         // ============================================================

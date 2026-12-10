@@ -37,8 +37,9 @@ class AbotMqttService {
            ? AppConfig.defaultMqttTopic
            : topicBase.trim();
 
-  final String _authToken;
-  final String _topicBase;
+  // Bisa diganti saat aplikasi berjalan (hasil pairing / Pengaturan).
+  String _authToken;
+  String _topicBase;
 
   String get commandTopic => '$_topicBase/command';
   String get statusTopic => '$_topicBase/status';
@@ -224,6 +225,39 @@ class AbotMqttService {
     } finally {
       _authWaiters.remove(completer);
     }
+  }
+
+  /// Ganti token & topik lalu sambung ulang, tanpa perlu membuka ulang app.
+  /// Pesan di outbox untuk topik lama dibuang.
+  Future<void> updateCredentials({
+    required String authToken,
+    required String topicBase,
+  }) async {
+    if (_disposed) return;
+    final token = authToken.trim();
+    final topic = topicBase.trim().isEmpty
+        ? AppConfig.defaultMqttTopic
+        : topicBase.trim();
+    if (token == _authToken && topic == _topicBase && isConnected) return;
+
+    // Tunggu percobaan connect yang sedang berjalan agar tidak ada dua client.
+    final ongoing = _connectFuture;
+    if (ongoing != null) {
+      try {
+        await ongoing;
+      } catch (_) {}
+    }
+
+    _authToken = token;
+    _topicBase = topic;
+    _outbox.clear();
+    _log('Kredensial MQTT diganti, topik: $_topicBase', name: 'ABOT MQTT');
+
+    await _teardownClient();
+    _resetAuthentication();
+    _setState(AbotMqttState.disconnected);
+
+    await connect();
   }
 
   /// Bersihkan client lama agar tidak ada dua client (dan dua auto-reconnect)
