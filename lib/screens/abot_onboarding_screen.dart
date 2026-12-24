@@ -30,6 +30,9 @@ class AbotOnboardingScreen extends StatefulWidget {
 }
 
 class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
+  static const String _bleLostMessage = 'Bluetooth ke ABOT terputus. Pastikan Bluetooth HP menyala, lalu pilih '
+      'ABOT lagi dan cocokkan kodenya. Isian Wi-Fi dan API key tidak hilang.';
+
   _Step _step = _Step.welcome;
 
   // Izin
@@ -53,6 +56,10 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
   bool _serverOk = false;
   bool _serverSkipped = false;
   bool _wifiTimedOut = false;
+  bool _bleLostWhileConnecting = false;
+  // Naik setiap kali langkah Menyambung dimulai/ditinggalkan, supaya
+  // percobaan MQTT dari sesi lama berhenti sendiri.
+  int _connectGeneration = 0;
   Timer? _wifiTimer;
 
   String? _message;
@@ -82,12 +89,31 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
   // NAVIGASI LANGKAH
   // ============================================================
   void _go(_Step step) {
+    // Wi-Fi dan API key dikirim lewat Bluetooth. Kalau koneksinya sudah putus,
+    // kembali ke Hubungkan supaya ABOT bisa dipilih dan dipasangkan lagi.
+    if ((step == _Step.wifi || step == _Step.apiKey) && !_setup.connected) {
+      _returnToConnect(_bleLostMessage);
+      return;
+    }
     setState(() {
       _step = step;
       _message = null;
     });
     if (step == _Step.connect) unawaited(_setup.startScan());
     if (step == _Step.connecting) _startConnectingWatch();
+  }
+
+  /// Lepas sisa koneksi lalu kembali ke daftar ABOT. ABOT juga kembali ke
+  /// layar HUBUNGKAN saat Bluetooth putus, jadi pairing diulang dari awal.
+  /// Isian Wi-Fi dan API key sengaja tidak dihapus.
+  void _returnToConnect(String? message) {
+    _wifiRetryMode = false;
+    _bleLostWhileConnecting = false;
+    _connectGeneration++;
+    _wifiTimer?.cancel();
+    unawaited(_setup.disconnect());
+    _go(_Step.connect);
+    if (message != null) setState(() => _message = message);
   }
 
   void _back() {
@@ -101,8 +127,16 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
       case _Step.connect:
         _go(_Step.permissions);
       case _Step.code:
-        unawaited(_setup.disconnect());
-        _go(_Step.connect);
+        _returnToConnect(null);
+      case _Step.wifi:
+        if (_wifiRetryMode) {
+          // Dibuka dari layar "Wi-Fi gagal": kembali ke sana.
+          _wifiRetryMode = false;
+          _go(_Step.connecting);
+        } else {
+          // Sebelum Wi-Fi hanya ada pairing, jadi ulangi dari pilih ABOT.
+          _returnToConnect(null);
+        }
       case _Step.apiKey:
         _go(_Step.wifi);
       default:
@@ -143,11 +177,11 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
         unawaited(_savePairing());
         return;
       }
-      if (!s.connected) {
-        _go(_Step.connect);
-        setState(() => _message = 'Bluetooth terputus. Pilih ABOT lagi.');
-        return;
-      }
+    }
+    // Bluetooth putus (mis. Bluetooth HP dimatikan) sebelum data selesai dikirim.
+    if ((_step == _Step.code || _step == _Step.wifi || _step == _Step.apiKey) && !s.connected) {
+      _returnToConnect(_bleLostMessage);
+      return;
     }
     if (_step == _Step.connecting) _checkConnecting();
     setState(() {});
@@ -232,7 +266,8 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
       while (!_setup.wifiReceived && _setup.error == null && DateTime.now().isBefore(deadline)) {
         await Future.delayed(const Duration(milliseconds: 200));
       }
-      if (!mounted) return;
+      // Bluetooth putus selagi menunggu: layar sudah kembali ke Hubungkan.
+      if (!mounted || _step != _Step.wifi) return;
       if (_setup.error != null) {
         setState(() => _message = _setup.error);
       } else if (!_setup.wifiReceived) {
@@ -244,6 +279,7 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
         _go(_Step.apiKey);
       }
     } catch (e) {
+      if (!mounted || _step != _Step.wifi) return;
       setState(() => _message = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _sendingWifi = false);
@@ -270,6 +306,8 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
       _keyResult = result;
       _checkingKey = false;
     });
+    // Bluetooth putus selagi key dicek: layar sudah kembali ke Hubungkan.
+    if (_step != _Step.apiKey) return;
     if (result == GroqKeyCheck.invalid) return;
     // Internet HP bermasalah: tekan sekali lagi untuk tetap mengirim.
     if (result == GroqKeyCheck.network && previous != GroqKeyCheck.network) return;
@@ -278,6 +316,7 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
       _keyGiven = true;
       _go(_Step.connecting);
     } catch (e) {
+      if (!mounted || _step != _Step.apiKey) return;
       setState(() => _message = e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -286,8 +325,10 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
     try {
       _keyGiven = false;
       await _setup.sendGo();
+      if (!mounted || _step != _Step.apiKey) return;
       _go(_Step.connecting);
     } catch (e) {
+      if (!mounted || _step != _Step.apiKey) return;
       setState(() => _message = e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -306,6 +347,8 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
     _serverOk = false;
     _serverSkipped = false;
     _wifiTimedOut = false;
+    _bleLostWhileConnecting = false;
+    _connectGeneration++;
     _wifiTimer?.cancel();
     _wifiTimer = Timer(const Duration(seconds: 40), () {
       if (!mounted || _setup.wifiStatus == SetupStepStatus.ok) return;
@@ -315,8 +358,17 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
   }
 
   void _checkConnecting() {
-    if (_setup.wifiStatus == SetupStepStatus.ok && !_mqttSwitched) {
+    if (_mqttSwitched) return;
+    if (_setup.wifiStatus == SetupStepStatus.ok) {
       _mqttSwitched = true;
+      _wifiTimer?.cancel();
+      unawaited(_switchToMqtt());
+    } else if (!_setup.connected) {
+      // Bluetooth putus sebelum ABOT melapor Wi-Fi. ABOT tetap menyambung
+      // dengan data yang sudah diterima, jadi tunggu ABOT online lewat server.
+      // Tombol "Hubungkan ulang" tetap ada kalau ternyata ABOT gagal.
+      _mqttSwitched = true;
+      _bleLostWhileConnecting = true;
       _wifiTimer?.cancel();
       unawaited(_switchToMqtt());
     }
@@ -325,6 +377,8 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
   /// Wi-Fi ABOT sudah tersambung: lepas Bluetooth, pakai token & topik baru,
   /// lalu coba auth berulang sampai ABOT online di MQTT.
   Future<void> _switchToMqtt() async {
+    final generation = _connectGeneration;
+    bool stillHere() => mounted && generation == _connectGeneration && _step == _Step.connecting;
     final settings = context.read<SettingsService>();
     final mqtt = context.read<AbotMqttService>();
     await Future.delayed(const Duration(milliseconds: 800));
@@ -333,22 +387,26 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
       await mqtt.updateCredentials(authToken: settings.mqttToken, topicBase: settings.mqttTopic);
     } catch (_) {}
     final deadline = DateTime.now().add(const Duration(seconds: 90));
-    while (mounted && DateTime.now().isBefore(deadline)) {
+    while (stillHere() && DateTime.now().isBefore(deadline)) {
       try {
         await mqtt.connectAndAuthenticate(timeout: const Duration(seconds: 10));
-        if (!mounted) return;
+        if (!stillHere()) return;
         setState(() => _serverOk = true);
         await Future.delayed(const Duration(milliseconds: 1600));
-        if (mounted) _go(_Step.done);
+        if (stillHere()) _go(_Step.done);
         return;
       } catch (_) {
         await Future.delayed(const Duration(seconds: 3));
       }
     }
-    if (mounted) setState(() => _serverSkipped = true);
+    if (stillHere()) setState(() => _serverSkipped = true);
   }
 
   Future<void> _retryWifi() async {
+    if (!_setup.connected) {
+      _returnToConnect(_bleLostMessage);
+      return;
+    }
     try {
       setState(() => _wifiTimedOut = false);
       await _setup.sendGo();
@@ -542,7 +600,25 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
           );
         }
         if (_serverSkipped) {
-          return _PrimaryButton(label: 'Lanjut ke beranda', onPressed: _finish);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _PrimaryButton(label: 'Lanjut ke beranda', onPressed: _finish),
+              if (_bleLostWhileConnecting) ...[
+                const SizedBox(height: 10),
+                _OutlineButton(
+                  label: 'Hubungkan ulang lewat Bluetooth',
+                  onPressed: () => _returnToConnect(_bleLostMessage),
+                ),
+              ],
+            ],
+          );
+        }
+        if (_bleLostWhileConnecting) {
+          return _OutlineButton(
+            label: 'Hubungkan ulang lewat Bluetooth',
+            onPressed: () => _returnToConnect(_bleLostMessage),
+          );
         }
         return const SizedBox.shrink();
     }
@@ -864,6 +940,16 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
       children: [
         const Text('ABOT sedang menyambung. Layarnya menampilkan hal yang sama.',
             style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
+        if (_bleLostWhileConnecting && !_serverOk) ...[
+          const SizedBox(height: 12),
+          const _InfoCard(
+            text: 'Bluetooth terputus. ABOT tetap mencoba Wi-Fi dengan data yang sudah diterima, dan aplikasi '
+                'menunggu ABOT online (maks. 1,5 menit). Kalau layar ABOT kembali ke HUBUNGKAN atau '
+                'WI-FI GAGAL, tekan Hubungkan ulang.',
+            color: AppColors.warning,
+            icon: Icons.bluetooth_disabled,
+          ),
+        ],
         const SizedBox(height: 14),
         Center(
           child: OledPreview(
@@ -876,7 +962,10 @@ class _AbotOnboardingScreenState extends State<AbotOnboardingScreen> {
         _WhiteCard(
           child: Column(
             children: [
-              const _StatusRow(label: 'Bluetooth tersambung', state: SetupStepStatus.ok),
+              _StatusRow(
+                label: _bleLostWhileConnecting ? 'Bluetooth terputus' : 'Bluetooth tersambung',
+                state: _bleLostWhileConnecting ? SetupStepStatus.skip : SetupStepStatus.ok,
+              ),
               const _StatusRow(label: 'Data Wi-Fi & API key terkirim', state: SetupStepStatus.ok),
               _StatusRow(label: 'ABOT tersambung ke Wi-Fi', state: wifiState),
               _StatusRow(

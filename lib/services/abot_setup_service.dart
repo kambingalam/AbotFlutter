@@ -34,6 +34,9 @@ class AbotSetupService extends ChangeNotifier {
       _scanning = value;
       notifyListeners();
     });
+    // Bluetooth HP dimatikan di tengah setup: anggap koneksi ABOT putus saat itu
+    // juga, tanpa menunggu event koneksi yang tidak selalu dikirim semua HP.
+    _adapterSubscription = FlutterBluePlus.adapterState.listen(_onAdapterState);
   }
 
   static const Duration _codeTimeout = Duration(seconds: 12);
@@ -45,6 +48,7 @@ class AbotSetupService extends ChangeNotifier {
   StreamSubscription<bool>? _isScanningSubscription;
   StreamSubscription<List<int>>? _notifySubscription;
   StreamSubscription<BluetoothConnectionState>? _connectionSubscription;
+  StreamSubscription<BluetoothAdapterState>? _adapterSubscription;
 
   BluetoothDevice? _device;
   BluetoothCharacteristic? _rx;
@@ -215,12 +219,7 @@ class AbotSetupService extends ChangeNotifier {
       _connectionSubscription = device.connectionState.listen((state) {
         if (state == BluetoothConnectionState.disconnected) {
           _log('koneksi putus (${device.disconnectReason?.description ?? '-'})');
-          _connected = false;
-          _rx = null;
-          final waiter = _codeWaiter;
-          if (waiter != null && !waiter.isCompleted) {
-            waiter.completeError(Exception('Bluetooth ABOT terputus sebelum kode pasangan diterima.'));
-          }
+          _markDisconnected('Bluetooth ABOT terputus sebelum kode pasangan diterima.');
           notifyListeners();
         }
       });
@@ -446,6 +445,22 @@ class AbotSetupService extends ChangeNotifier {
   // ============================================================
   // PUTUS / RESET
   // ============================================================
+  void _markDisconnected(String reason) {
+    _connected = false;
+    _rx = null;
+    final waiter = _codeWaiter;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.completeError(Exception(reason));
+    }
+  }
+
+  void _onAdapterState(BluetoothAdapterState state) {
+    if (state == BluetoothAdapterState.on || !_connected) return;
+    _log('Bluetooth HP mati (${state.name})');
+    _markDisconnected('Bluetooth HP dimatikan sebelum kode pasangan diterima.');
+    notifyListeners();
+  }
+
   void _resetSession() {
     _connectLog.clear();
     _error = null;
@@ -506,6 +521,7 @@ class AbotSetupService extends ChangeNotifier {
     _isScanningSubscription?.cancel();
     _notifySubscription?.cancel();
     _connectionSubscription?.cancel();
+    _adapterSubscription?.cancel();
     final device = _device;
     if (device != null) {
       unawaited(device.disconnect().catchError((_) {}));
