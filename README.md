@@ -6,6 +6,7 @@ panah belok di layarnya dan menemani pengemudi dengan suara.
 
 - Firmware perangkat: [AbotDevices](https://github.com/kambingalam/AbotDevices)
   (pairing lewat aplikasi butuh firmware 3.58.0 atau lebih baru)
+- APK siap pasang: [Releases](https://github.com/kambingalam/AbotFlutter/releases/latest)
 - Flutter 3.47.7, Dart 3, Android (JDK 17, AGP 9.1, Gradle 9.3.1)
 
 ## Fitur
@@ -70,7 +71,25 @@ jarak tempat, dan pemangkasan rute sebelum dikirim ke ABOT.
 Setiap push ke `main` menjalankan workflow **Build APK** (`.github/workflows/build.yml`):
 `flutter analyze`, `flutter test`, lalu `flutter build apk --release`. APK bisa diunduh dari
 artifact `app-release.apk` di tab Actions (perlu login GitHub). Kunci MapTiler untuk CI diambil
-dari secret repo `MAPTILER_KEY`.
+dari secret repo `MAPTILER_KEY`; jika secret itu belum diisi, APK hasil CI memakai peta
+OpenStreetMap.
+
+## Rilis
+
+APK untuk dipasang ada di halaman [Releases](https://github.com/kambingalam/AbotFlutter/releases/latest)
+(tanpa login). Versi aplikasi diambil dari `version` di `pubspec.yaml` dengan format `nama+kode`,
+misalnya `1.0.0+2`. Saat dibuka, aplikasi membandingkan versinya dengan tag rilis terbaru
+(`vX.Y.Z`) dan menawarkan pembaruan jika ada versi yang lebih baru.
+
+Langkah merilis versi baru:
+
+1. Naikkan `version` di `pubspec.yaml` (nama versi dan kode build).
+2. Commit dan push ke `main`, lalu tunggu workflow **Build APK** lulus.
+3. Build APK rilis dengan `dart_defines.json`, buat tag `vX.Y.Z`, lalu terbitkan Release berisi APK itu.
+
+APK masih ditandatangani kunci debug, jadi pembaruan hanya terpasang mulus jika APK lama dan baru
+dibuat di PC yang sama. Jika Android menolak pembaruan, hapus aplikasi lama terlebih dahulu
+(pairing ABOT perlu diulang).
 
 ## Keamanan
 
